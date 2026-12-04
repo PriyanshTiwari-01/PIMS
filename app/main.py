@@ -7,6 +7,7 @@ from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from sqlalchemy import text
 from sqlalchemy.orm import Session, sessionmaker
+from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app.config import Settings, get_settings
 from app.core.exceptions import (
@@ -35,7 +36,64 @@ BASE_DIR = Path(__file__).resolve().parent
 STATIC_DIR = BASE_DIR / "static"
 
 
+def _wants_html_error(request: Request) -> bool:
+    path = request.url.path
+    if path.startswith("/api/") or path == "/health":
+        return False
+    accept = request.headers.get("accept", "").lower()
+    if "application/json" in accept and "text/html" not in accept:
+        return False
+    return True
+
+
+def _render_html_error(
+    request: Request,
+    *,
+    status_code: int,
+    title: str,
+    message: str,
+):
+    return ui_router.templates.TemplateResponse(
+        request,
+        "error.html",
+        {
+            "status_code": status_code,
+            "title": title,
+            "message": message,
+            "app_version": request.app.state.settings.app_version,
+        },
+        status_code=status_code,
+    )
+
+
 def _register_exception_handlers(application: FastAPI) -> None:
+    @application.exception_handler(StarletteHTTPException)
+    async def _http_exception(request: Request, exc: StarletteHTTPException):
+        if _wants_html_error(request):
+            titles = {
+                400: "Bad Request",
+                403: "Access Denied",
+                404: "Page Not Found",
+                405: "Method Not Allowed",
+            }
+            defaults = {
+                404: "The requested page or record could not be found.",
+                403: "You do not have permission to access this page.",
+                405: "This action is not supported on this route.",
+            }
+            detail = exc.detail if isinstance(exc.detail, str) and exc.detail != "Not Found" else defaults.get(exc.status_code, str(exc.detail))
+            return _render_html_error(
+                request,
+                status_code=exc.status_code,
+                title=titles.get(exc.status_code, f"HTTP {exc.status_code}"),
+                message=detail,
+            )
+        return JSONResponse(
+            status_code=exc.status_code,
+            content={"detail": exc.detail},
+            headers=getattr(exc, "headers", None),
+        )
+
     @application.exception_handler(AuthenticationError)
     async def _auth_error(_request: Request, exc: AuthenticationError) -> JSONResponse:
         return JSONResponse(status_code=401, content={"detail": str(exc)})
@@ -45,7 +103,11 @@ def _register_exception_handlers(application: FastAPI) -> None:
         return JSONResponse(status_code=403, content={"detail": str(exc)})
 
     @application.exception_handler(PermissionDeniedError)
-    async def _perm_error(_request: Request, exc: PermissionDeniedError) -> JSONResponse:
+    async def _perm_error(request: Request, exc: PermissionDeniedError):
+        if _wants_html_error(request):
+            return _render_html_error(
+                request, status_code=403, title="Access Denied", message=str(exc)
+            )
         return JSONResponse(status_code=403, content={"detail": str(exc)})
 
     @application.exception_handler(RateLimitExceededError)
@@ -59,7 +121,11 @@ def _register_exception_handlers(application: FastAPI) -> None:
         )
 
     @application.exception_handler(NotFoundError)
-    async def _not_found_error(_request: Request, exc: NotFoundError) -> JSONResponse:
+    async def _not_found_error(request: Request, exc: NotFoundError):
+        if _wants_html_error(request):
+            return _render_html_error(
+                request, status_code=404, title="Record Not Found", message=str(exc)
+            )
         return JSONResponse(status_code=404, content={"detail": str(exc)})
 
     @application.exception_handler(ConflictError)

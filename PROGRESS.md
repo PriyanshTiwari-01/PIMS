@@ -13,4 +13,4 @@
 - [x] **Phase 11**: `feat(ui): base layout, CSS tokens, dark mode, login page`
 - [x] **Phase 12**: `feat(ui): dashboard (stat cards, SVG charts) and inventory page (table, filters, pagination, add/edit drawer)`
 - [x] **Phase 13**: `feat(ui): alerts, movements, suppliers, settings pages`
-- [ ] **Phase 14**: `polish: accessibility, empty/error states, responsive pass, README rewrite (setup, run commands, structure), remove /legacy and docs/BRIEF.md, tag v2.0.0`
+- [x] **Phase 14**: `polish: accessibility, empty/error states, responsive pass, README rewrite (setup, run commands, structure), remove /legacy and docs/BRIEF.md, tag v2.0.0`

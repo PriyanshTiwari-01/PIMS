@@ -82,6 +82,12 @@
         closeSidebar();
       }
     });
+
+    sidebar.addEventListener("click", function (event) {
+      if (event.target.closest(".nav-link") && sidebar.classList.contains("is-open")) {
+        closeSidebar();
+      }
+    });
   }
 
   /* ==================== User Menu Dropdown ==================== */
@@ -171,8 +177,25 @@
 
     document.addEventListener("keydown", function (event) {
       const root = document.getElementById("drawer-root");
-      if (event.key === "Escape" && root && root.classList.contains("is-open")) {
+      if (!root || !root.classList.contains("is-open")) return;
+      if (event.key === "Escape") {
         closeDrawer();
+        return;
+      }
+      if (event.key === "Tab") {
+        const focusables = root.querySelectorAll(
+          'a[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
+        );
+        if (!focusables.length) return;
+        const first = focusables[0];
+        const last = focusables[focusables.length - 1];
+        if (event.shiftKey && document.activeElement === first) {
+          event.preventDefault();
+          last.focus();
+        } else if (!event.shiftKey && document.activeElement === last) {
+          event.preventDefault();
+          first.focus();
+        }
       }
     });
 

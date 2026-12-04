@@ -30,7 +30,8 @@
               {% else %}
                 {% set is_curr = (filters.sort_by == col_key) %}
                 {% set next_dir = "desc" if (is_curr and filters.sort_dir == "asc") else "asc" %}
-                <th>
+                {% set aria_sort = ("ascending" if filters.sort_dir == "asc" else "descending") if is_curr else "none" %}
+                <th aria-sort="{{ aria_sort }}">
                   <button
                     type="button"
                     class="sort-btn {% if is_curr %}is-active{% endif %}"
@@ -230,6 +231,8 @@
         >
           Add Medicine
         </button>
+      </div>
+    </div>
   {% endif %}
 </div>
 {% if oob_swap %}</div>{% endif %}

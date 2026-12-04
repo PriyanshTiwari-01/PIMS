@@ -660,3 +660,80 @@ def test_settings_csv_import_user_admin_and_legacy_migration(
     assert "Legacy Migration Complete" in mig_resp.text
     assert "Users migrated: 1" in mig_resp.text
 
+    # Edit created user via Settings drawer
+    created_user = db_session.query(User).filter_by(username="night_pharm").one()
+    edit_user_drawer = admin_client.get(f"/settings/users/{created_user.id}/edit")
+    assert edit_user_drawer.status_code == 200
+    assert "Edit User @night_pharm" in edit_user_drawer.text
+
+    edit_user_resp = admin_client.post(
+        f"/settings/users/{created_user.id}/edit",
+        data={
+            "full_name": "Night Shift Lead",
+            "role": "pharmacist",
+            "is_active": "true",
+            "must_reset_password": "false",
+        },
+    )
+    assert edit_user_resp.status_code == 200
+    assert "Night Shift Lead" in edit_user_resp.text
+
+    # Invalid CSV triggers inline error banner without crashing
+    bad_csv_resp = admin_client.post(
+        "/settings/import-csv",
+        data={"on_duplicate_batch": "skip", "dry_run": "true"},
+        files={"file": ("bad.csv", b"\xff\xfe", "text/csv")},
+    )
+    assert bad_csv_resp.status_code == 200
+    assert "UTF-8 encoded" in bad_csv_resp.text
+
+
+def test_error_pages_empty_states_and_accessibility_landmarks(
+    admin_client: TestClient,
+    db_session: Session,
+    admin_user: User,
+) -> None:
+    """Browser routes render HTML error pages, empty states, and accessibility landmarks."""
+    # HTML 404 vs API JSON 404
+    html_404 = admin_client.get("/nonexistent-pharmacy-route")
+    assert html_404.status_code == 404
+    assert "Page Not Found" in html_404.text
+    assert "Go to Dashboard" in html_404.text
+
+    api_404 = admin_client.get("/api/nonexistent-endpoint")
+    assert api_404.status_code == 404
+    assert api_404.json() == {"detail": "Not Found"}
+
+    # Empty states on empty DB
+    for path, expected_phrase in (
+        ("/inventory?q=doesnotexist", "No medicines match these filters"),
+        ("/alerts?q=doesnotexist", "No low-stock alerts"),
+        ("/movements?q=doesnotexist", "No stock movements found"),
+        ("/suppliers?q=doesnotexist", "No suppliers match these filters"),
+    ):
+        resp = admin_client.get(path)
+        assert resp.status_code == 200
+        assert expected_phrase in resp.text
+
+    # Accessibility landmarks across core pages
+    for path in ("/", "/inventory", "/alerts", "/movements", "/suppliers", "/settings", "/about"):
+        resp = admin_client.get(path)
+        assert resp.status_code == 200
+        assert 'class="skip-link"' in resp.text
+        assert 'id="main-content"' in resp.text
+        assert 'aria-current="page"' in resp.text
+
+    _seed_ui_sample_data(db_session, admin_user)
+    inv = admin_client.get("/inventory")
+    assert 'aria-sort="ascending"' in inv.text
+    assert "/api/data/export/csv?scope=inventory" in inv.text
+
+    # Ensure zero AI wording or sparkle glyphs in templates
+    import re
+
+    for tpl in Path("app/templates").rglob("*.html"):
+        text = tpl.read_text(encoding="utf-8")
+        assert not re.search(r"\bAI\b", text), f"Found standalone AI wording in {tpl}"
+        assert "✨" not in text and "sparkle" not in text.lower()
+
+
