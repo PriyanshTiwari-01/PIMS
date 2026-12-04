@@ -1,0 +1,241 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>{% block title %}PIMS{% endblock %} — Pharmacy Inventory Management</title>
+  <script>
+    (function () {
+      try {
+        var saved = localStorage.getItem("pims-theme");
+        if (saved === "dark" || (!saved && window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches)) {
+          document.documentElement.setAttribute("data-theme", "dark");
+        }
+      } catch (_e) {}
+    })();
+  </script>
+  <link rel="stylesheet" href="/static/css/tokens.css">
+  <link rel="stylesheet" href="/static/css/app.css">
+  <script src="/static/vendor/htmx.min.js" defer></script>
+  <script src="/static/js/app.js" defer></script>
+</head>
+<body>
+  <a class="skip-link" href="#main-content">Skip to main content</a>
+
+  <div class="app-shell">
+    <div id="sidebar-backdrop" class="sidebar-backdrop" aria-hidden="true"></div>
+
+    <aside id="app-sidebar" class="sidebar" aria-label="Primary navigation">
+      <div class="sidebar-brand">
+        <span class="brand-mark" aria-hidden="true">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M9 3h6v6h6v6h-6v6H9v-6H3V9h6V3z"/>
+          </svg>
+        </span>
+        <div class="brand-text">
+          <span class="brand-title">PIMS</span>
+          <span class="brand-subtitle">Pharmacy Inventory</span>
+        </div>
+      </div>
+
+      <nav class="sidebar-nav">
+        <span class="nav-section-label">Operations</span>
+
+        <a href="/" class="nav-link {% if active_nav == 'dashboard' %}is-active{% endif %}" {% if active_nav == 'dashboard' %}aria-current="page"{% endif %}>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <rect x="3" y="3" width="7" height="9" rx="1"/>
+            <rect x="14" y="3" width="7" height="5" rx="1"/>
+            <rect x="14" y="12" width="7" height="9" rx="1"/>
+            <rect x="3" y="16" width="7" height="5" rx="1"/>
+          </svg>
+          <span>Dashboard</span>
+        </a>
+
+        <a href="/inventory" class="nav-link {% if active_nav == 'inventory' %}is-active{% endif %}" {% if active_nav == 'inventory' %}aria-current="page"{% endif %}>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"/>
+            <path d="m3.3 7 8.7 5 8.7-5"/>
+            <path d="M12 22V12"/>
+          </svg>
+          <span>Inventory</span>
+        </a>
+
+        <a href="/alerts" class="nav-link {% if active_nav == 'alerts' %}is-active{% endif %}" {% if active_nav == 'alerts' %}aria-current="page"{% endif %}>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/>
+            <line x1="12" y1="9" x2="12" y2="13"/>
+            <line x1="12" y1="17" x2="12.01" y2="17"/>
+          </svg>
+          <span>Stock Alerts</span>
+          {% if alert_badge_count is defined and alert_badge_count > 0 %}
+            <span class="nav-badge {% if alert_badge_critical is defined and alert_badge_critical %}is-danger{% endif %}">{{ alert_badge_count }}</span>
+          {% endif %}
+        </a>
+
+        <a href="/movements" class="nav-link {% if active_nav == 'movements' %}is-active{% endif %}" {% if active_nav == 'movements' %}aria-current="page"{% endif %}>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M8 3 4 7l4 4"/>
+            <path d="M4 7h16"/>
+            <path d="m16 21 4-4-4-4"/>
+            <path d="M20 17H4"/>
+          </svg>
+          <span>Movements</span>
+        </a>
+
+        <span class="nav-section-label">Catalog &amp; System</span>
+
+        <a href="/suppliers" class="nav-link {% if active_nav == 'suppliers' %}is-active{% endif %}" {% if active_nav == 'suppliers' %}aria-current="page"{% endif %}>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M14 18V6a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2v11a1 1 0 0 0 1 1h2"/>
+            <path d="M15 18H9"/>
+            <path d="M19 18h2a1 1 0 0 0 1-1v-3.65a1 1 0 0 0-.22-.624l-3.48-4.35A1 1 0 0 0 17.52 8H14"/>
+            <circle cx="17" cy="18" r="2"/>
+            <circle cx="7" cy="18" r="2"/>
+          </svg>
+          <span>Suppliers</span>
+        </a>
+
+        <a href="/settings" class="nav-link {% if active_nav == 'settings' %}is-active{% endif %}" {% if active_nav == 'settings' %}aria-current="page"{% endif %}>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/>
+            <circle cx="12" cy="12" r="3"/>
+          </svg>
+          <span>Settings</span>
+        </a>
+      </nav>
+
+      <div class="sidebar-footer">
+        <a href="/about" class="nav-link {% if active_nav == 'about' %}is-active{% endif %}" {% if active_nav == 'about' %}aria-current="page"{% endif %}>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="10"/>
+            <path d="M12 16v-4"/>
+            <path d="M12 8h.01"/>
+          </svg>
+          <span>About PIMS</span>
+        </a>
+      </div>
+    </aside>
+
+    <div class="main-column">
+      <header class="topbar">
+        <div class="topbar-left">
+          <button type="button" class="sidebar-toggle-btn" data-sidebar-toggle aria-label="Toggle navigation menu" aria-expanded="false" aria-controls="app-sidebar">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+              <line x1="3" y1="6" x2="21" y2="6"/>
+              <line x1="3" y1="12" x2="21" y2="12"/>
+              <line x1="3" y1="18" x2="21" y2="18"/>
+            </svg>
+          </button>
+
+          <form class="topbar-search" action="/inventory" method="get" role="search">
+            <svg class="topbar-search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <circle cx="11" cy="11" r="8"/>
+              <path d="m21 21-4.3-4.3"/>
+            </svg>
+            <input
+              type="search"
+              name="q"
+              value="{{ topbar_query | default('') }}"
+              class="topbar-search-input"
+              placeholder="Search medicines, generic name, SKU, or supplier..."
+              aria-label="Search medicines"
+            >
+          </form>
+        </div>
+
+        <div class="topbar-actions">
+          <button type="button" class="icon-btn" data-theme-toggle aria-pressed="false" aria-label="Toggle color theme">
+            <svg class="theme-icon-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/>
+            </svg>
+            <svg class="theme-icon-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <circle cx="12" cy="12" r="4"/>
+              <path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/>
+            </svg>
+            <span data-theme-label>Dark</span>
+          </button>
+
+          <div class="user-menu">
+            <button type="button" id="user-menu-btn" class="user-menu-btn" aria-haspopup="menu" aria-expanded="false" aria-controls="user-menu-dropdown">
+              <span class="user-avatar" aria-hidden="true">{{ (current_user.full_name or current_user.username)[:2] }}</span>
+              <span class="user-meta">
+                <span class="user-name">{{ current_user.full_name or current_user.username }}</span>
+                <span class="user-role">{{ current_user.role }}</span>
+              </span>
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                <path d="m6 9 6 6 6-6"/>
+              </svg>
+            </button>
+
+            <div id="user-menu-dropdown" class="user-dropdown" role="menu" hidden>
+              <div class="dropdown-header">
+                <div class="cell-primary">{{ current_user.full_name or current_user.username }}</div>
+                <div class="cell-secondary">@{{ current_user.username }} &middot; {{ current_user.role }}</div>
+              </div>
+              <button
+                type="button"
+                class="dropdown-item"
+                role="menuitem"
+                hx-get="/account/password"
+                hx-target="#drawer-content"
+                hx-swap="innerHTML"
+              >
+                Change password
+              </button>
+              <a href="/about" class="dropdown-item" role="menuitem">About PIMS</a>
+              <form action="/logout" method="post">
+                <button type="submit" class="dropdown-item is-danger" role="menuitem">Sign out</button>
+              </form>
+            </div>
+          </div>
+        </div>
+      </header>
+
+      <main id="main-content" class="page-content" tabindex="-1">
+        {% if current_user.must_reset_password %}
+          <div class="banner banner-warning" role="alert">
+            <div>
+              <strong>Password update required.</strong>
+              Your account is using a temporary or migrated password. Please update it to keep your pharmacy access secure.
+            </div>
+            <button
+              type="button"
+              class="btn btn-sm btn-secondary"
+              hx-get="/account/password"
+              hx-target="#drawer-content"
+              hx-swap="innerHTML"
+            >
+              Update password
+            </button>
+          </div>
+        {% endif %}
+
+        {% block content %}{% endblock %}
+      </main>
+    </div>
+  </div>
+
+  <!-- Slide-over drawer -->
+  <div id="drawer-root" class="drawer-root" aria-hidden="true">
+    <div class="drawer-backdrop" data-drawer-close></div>
+    <div class="drawer-panel" role="dialog" aria-modal="true" aria-labelledby="drawer-title">
+      <div id="drawer-content" style="display:flex;flex-direction:column;height:100%;"></div>
+    </div>
+  </div>
+
+  <!-- Accessible confirmation dialog -->
+  <dialog id="confirm-dialog" class="confirm-dialog" aria-labelledby="confirm-dialog-title" aria-describedby="confirm-dialog-message">
+    <div class="confirm-dialog-inner">
+      <h2 id="confirm-dialog-title" class="confirm-dialog-title">Confirm action</h2>
+      <p id="confirm-dialog-message" class="confirm-dialog-message">Are you sure?</p>
+      <div class="confirm-dialog-actions">
+        <button type="button" id="confirm-dialog-cancel" class="btn btn-secondary">Cancel</button>
+        <button type="button" id="confirm-dialog-ok" class="btn btn-danger">Confirm</button>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- Toast notifications -->
+  <div id="toast-region" class="toast-region" aria-live="polite" aria-atomic="true"></div>
+</body>
+</html>

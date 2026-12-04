@@ -1,0 +1,102 @@
+<div class="drawer-header">
+  <h2 id="drawer-title" class="drawer-title">
+    {% if mode == "edit" %}Edit Medicine{% else %}Add Medicine{% endif %}
+  </h2>
+  <button type="button" class="icon-btn" data-drawer-close aria-label="Close drawer">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+      <line x1="18" y1="6" x2="6" y2="18"/>
+      <line x1="6" y1="6" x2="18" y2="18"/>
+    </svg>
+  </button>
+</div>
+
+<form
+  hx-post="{% if mode == 'edit' %}/inventory/{{ medicine_id }}/edit{% else %}/inventory{% endif %}"
+  hx-target="#drawer-content"
+  hx-swap="innerHTML"
+  style="display:flex;flex-direction:column;flex:1;min-height:0;"
+>
+  <div class="drawer-body">
+    {% if error %}
+      <div class="banner banner-danger" role="alert">
+        <span>{{ error }}</span>
+      </div>
+    {% endif %}
+
+    <div class="form-grid">
+      <div class="form-field is-full">
+        <label class="field-label" for="med-name">Medicine Name *</label>
+        <input id="med-name" name="name" type="text" class="input" value="{{ form_data.name }}" maxlength="160" required>
+      </div>
+
+      <div class="form-field is-full">
+        <label class="field-label" for="med-generic">Generic Name</label>
+        <input id="med-generic" name="generic_name" type="text" class="input" value="{{ form_data.generic_name }}" maxlength="160" placeholder="e.g. Amoxicillin Trihydrate">
+      </div>
+
+      <div class="form-field">
+        <label class="field-label" for="med-form">Dosage Form *</label>
+        <input id="med-form" name="form" type="text" class="input" list="dosage-forms-list" value="{{ form_data.form }}" maxlength="60" placeholder="e.g. Tablet" required>
+        <datalist id="dosage-forms-list">
+          <option value="Tablet"></option>
+          <option value="Capsule"></option>
+          <option value="Syrup"></option>
+          <option value="Injection"></option>
+          <option value="Inhaler"></option>
+          <option value="Ointment"></option>
+          <option value="Drops"></option>
+          <option value="Cream"></option>
+          <option value="Suspension"></option>
+        </datalist>
+      </div>
+
+      <div class="form-field">
+        <label class="field-label" for="med-strength">Strength</label>
+        <input id="med-strength" name="strength" type="text" class="input" value="{{ form_data.strength }}" maxlength="60" placeholder="e.g. 500mg">
+      </div>
+
+      <div class="form-field">
+        <label class="field-label" for="med-sku">SKU / Code</label>
+        <input id="med-sku" name="sku" type="text" class="input" value="{{ form_data.sku }}" maxlength="64" placeholder="e.g. MED-AMX-500">
+      </div>
+
+      <div class="form-field">
+        <label class="field-label" for="med-reorder">Reorder Level *</label>
+        <input id="med-reorder" name="reorder_level" type="number" class="input" min="0" value="{{ form_data.reorder_level }}" required>
+      </div>
+
+      <div class="form-field is-full">
+        <label class="field-label" for="med-supplier">Primary Supplier</label>
+        <select id="med-supplier" name="supplier_id" class="select">
+          <option value="">Unassigned</option>
+          {% for sup in suppliers %}
+            <option value="{{ sup.id }}" {% if form_data.supplier_id | string == sup.id | string %}selected{% endif %}>
+              {{ sup.name }}
+            </option>
+          {% endfor %}
+        </select>
+      </div>
+
+      <div class="form-field is-full">
+        <label class="field-label" for="med-notes">Notes</label>
+        <textarea id="med-notes" name="notes" class="textarea" placeholder="Storage requirements, dispensing notes...">{{ form_data.notes }}</textarea>
+      </div>
+
+      {% if mode == "edit" %}
+        <div class="form-field is-full">
+          <label class="checkbox-pill" for="med-active" style="width:fit-content;">
+            <input id="med-active" name="is_active" type="checkbox" value="true" {% if form_data.is_active %}checked{% endif %}>
+            <span>Active in catalog</span>
+          </label>
+        </div>
+      {% endif %}
+    </div>
+  </div>
+
+  <div class="drawer-footer">
+    <button type="button" class="btn btn-secondary" data-drawer-close>Cancel</button>
+    <button type="submit" class="btn btn-primary">
+      {% if mode == "edit" %}Save Changes{% else %}Create Medicine{% endif %}
+    </button>
+  </div>
+</form>

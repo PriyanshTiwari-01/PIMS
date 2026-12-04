@@ -26,6 +26,7 @@ from app.routers import batches as batches_router
 from app.routers import data as data_router
 from app.routers import medicines as medicines_router
 from app.routers import stock as stock_router
+from app.routers import ui as ui_router
 from app.routers import users as users_router
 from app.services.data_service import CsvImportValidationError
 
@@ -83,6 +84,12 @@ def _register_exception_handlers(application: FastAPI) -> None:
     ) -> JSONResponse:
         return JSONResponse(status_code=400, content={"detail": str(exc)})
 
+    @application.exception_handler(ui_router.UiAuthRequiredError)
+    async def _ui_auth_required(
+        request: Request, exc: ui_router.UiAuthRequiredError
+    ):
+        return ui_router.build_login_redirect_response(request, exc.next_url)
+
 
 def create_app(
     database_url: str | None = None,
@@ -137,6 +144,7 @@ def create_app(
     application.include_router(alerts_router.router)
     application.include_router(data_router.router)
     application.include_router(users_router.router)
+    application.include_router(ui_router.router)
 
     @application.get("/health", tags=["system"])
     def health_check(db: Session = Depends(get_db)) -> dict[str, object]:

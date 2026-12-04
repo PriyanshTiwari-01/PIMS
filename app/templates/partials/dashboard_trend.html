@@ -1,0 +1,113 @@
+<div id="trend-chart-card" class="card col-span-8">
+  <div class="card-header">
+    <div>
+      <h2 class="card-title">Stock Movement Activity</h2>
+      <p class="card-subtitle">
+        Units received vs dispensed over the last {{ trend_days }} days ({{ stats.movements_period }} movements)
+      </p>
+    </div>
+
+    <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;">
+      <div class="chart-legend" aria-hidden="true">
+        <span class="legend-item">
+          <span class="legend-swatch" style="background:var(--accent);"></span>
+          Stock In
+        </span>
+        <span class="legend-item">
+          <span class="legend-swatch" style="background:var(--warning);"></span>
+          Stock Out
+        </span>
+      </div>
+
+      <div class="btn-group" role="group" aria-label="Movement trend window">
+        {% for days in (7, 14, 30) %}
+          <button
+            type="button"
+            class="btn {% if trend_days == days %}is-active{% endif %}"
+            hx-get="/dashboard/trend?trend_days={{ days }}"
+            hx-target="#trend-chart-card"
+            hx-swap="outerHTML"
+          >
+            {{ days }}d
+          </button>
+        {% endfor %}
+      </div>
+    </div>
+  </div>
+
+  <div class="card-body">
+    <div class="chart-wrap">
+      <svg
+        class="chart-svg"
+        viewBox="0 0 {{ trend_chart.width }} {{ trend_chart.height }}"
+        role="img"
+        aria-label="Bar chart of daily stock in and stock out quantities over {{ trend_days }} days"
+      >
+        {% for tick in trend_chart.y_ticks %}
+          <line
+            x1="{{ trend_chart.pad_left }}"
+            y1="{{ tick.y }}"
+            x2="{{ trend_chart.plot_right }}"
+            y2="{{ tick.y }}"
+            stroke="var(--border)"
+            stroke-width="1"
+            {% if tick.value > 0 %}stroke-dasharray="3 3"{% endif %}
+          />
+          <text
+            x="{{ trend_chart.pad_left - 8 }}"
+            y="{{ tick.y + 4 }}"
+            text-anchor="end"
+            font-size="11"
+            fill="var(--text-muted)"
+          >{{ tick.value }}</text>
+        {% endfor %}
+
+        {% for bar in trend_chart.bars %}
+          {% if bar.in_h > 0 %}
+            <rect
+              x="{{ bar.in_x }}"
+              y="{{ bar.in_y }}"
+              width="{{ bar.bar_w }}"
+              height="{{ bar.in_h }}"
+              rx="3"
+              fill="var(--accent)"
+            >
+              <title>{{ bar.date_iso }}: +{{ bar.in_qty }} units in</title>
+            </rect>
+          {% endif %}
+          {% if bar.out_h > 0 %}
+            <rect
+              x="{{ bar.out_x }}"
+              y="{{ bar.out_y }}"
+              width="{{ bar.bar_w }}"
+              height="{{ bar.out_h }}"
+              rx="3"
+              fill="var(--warning)"
+            >
+              <title>{{ bar.date_iso }}: -{{ bar.out_qty }} units out</title>
+            </rect>
+          {% endif %}
+          {% if bar.show_label %}
+            <text
+              x="{{ bar.label_x }}"
+              y="{{ trend_chart.baseline_y + 18 }}"
+              text-anchor="middle"
+              font-size="11"
+              fill="var(--text-muted)"
+            >{{ bar.date_label }}</text>
+          {% endif %}
+        {% endfor %}
+
+        {% if not trend_chart.has_activity %}
+          <text
+            x="{{ (trend_chart.pad_left + trend_chart.plot_right) / 2 }}"
+            y="{{ trend_chart.baseline_y / 2 }}"
+            text-anchor="middle"
+            font-size="13"
+            fill="var(--text-muted)"
+          >No stock movements recorded in the selected {{ trend_days }}-day window.</text>
+        {% endif %}
+      </svg>
+    </div>
+  </div>
+</div>

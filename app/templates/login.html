@@ -1,0 +1,106 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Sign in — PIMS</title>
+  <script>
+    (function () {
+      try {
+        var saved = localStorage.getItem("pims-theme");
+        if (saved === "dark" || (!saved && window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches)) {
+          document.documentElement.setAttribute("data-theme", "dark");
+        }
+      } catch (_e) {}
+    })();
+  </script>
+  <link rel="stylesheet" href="/static/css/tokens.css">
+  <link rel="stylesheet" href="/static/css/app.css">
+  <script src="/static/js/app.js" defer></script>
+</head>
+<body>
+  <main class="auth-page">
+    <div class="auth-theme-toggle">
+      <button type="button" class="icon-btn" data-theme-toggle aria-pressed="false" aria-label="Toggle color theme">
+        <svg class="theme-icon-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/>
+        </svg>
+        <svg class="theme-icon-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <circle cx="12" cy="12" r="4"/>
+          <path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/>
+        </svg>
+        <span data-theme-label>Dark</span>
+      </button>
+    </div>
+
+    <section class="auth-card" aria-labelledby="login-heading">
+      <div class="auth-header">
+        <span class="brand-mark" aria-hidden="true">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M9 3h6v6h6v6h-6v6H9v-6H3V9h6V3z"/>
+          </svg>
+        </span>
+        <div>
+          <h1 id="login-heading" class="auth-title">Sign in to PIMS</h1>
+          <p class="auth-subtitle">Pharmacy Inventory Management System</p>
+        </div>
+      </div>
+
+      {% if error %}
+        <div class="banner banner-danger" role="alert">
+          <span>{{ error }}</span>
+        </div>
+      {% endif %}
+
+      <form class="auth-form" action="/login" method="post">
+        <input type="hidden" name="next" value="{{ next_url | default('/') }}">
+
+        <div class="form-field">
+          <label class="field-label" for="username">Username</label>
+          <input
+            id="username"
+            name="username"
+            type="text"
+            class="input"
+            value="{{ username | default('') }}"
+            autocomplete="username"
+            required
+            autofocus
+          >
+        </div>
+
+        <div class="form-field">
+          <label class="field-label" for="password">Password</label>
+          <div class="password-wrap">
+            <input
+              id="password"
+              name="password"
+              type="password"
+              class="input"
+              autocomplete="current-password"
+              required
+            >
+            <button
+              type="button"
+              class="password-toggle-btn"
+              data-toggle-password="password"
+              aria-pressed="false"
+            >
+              Show
+            </button>
+          </div>
+        </div>
+
+        <button type="submit" class="btn btn-primary" style="width:100%;margin-top:4px;">
+          Sign in
+        </button>
+      </form>
+
+      <div class="auth-footer">
+        <span>Version {{ app_version | default('2.0.0') }}</span>
+        <span>Authorized pharmacy staff only</span>
+      </div>
+    </section>
+  </main>
+</body>
+</html>
