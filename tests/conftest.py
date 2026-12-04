@@ -8,6 +8,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import Engine
 from sqlalchemy.orm import Session, sessionmaker
 
+from app import models  # noqa: F401
 from app.database import Base, create_db_engine, get_db
 from app.main import create_app
 
