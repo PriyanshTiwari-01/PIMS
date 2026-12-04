@@ -4,7 +4,7 @@
 - [x] **Phase 2**: `chore: project scaffold (FastAPI app, config, SQLite engine with WAL, requirements.txt, pytest setup)`
 - [x] **Phase 3**: `feat(db): SQLAlchemy models + first Alembic migration + seed script`
 - [x] **Phase 4**: `feat(auth): hashed passwords, session login/logout, roles, login rate limit`
-- [ ] **Phase 5**: `feat(medicines): service layer + CRUD, search, sort, pagination + tests`
+- [x] **Phase 5**: `feat(medicines): service layer + CRUD, search, sort, pagination + tests`
 - [ ] **Phase 6**: `feat(batches): batches and ISO expiry handling + tests`
 - [ ] **Phase 7**: `feat(stock): stock movements ledger and adjust flow + tests`
 - [ ] **Phase 8**: `feat(alerts): low-stock and expiry alerts + dashboard stats + tests`

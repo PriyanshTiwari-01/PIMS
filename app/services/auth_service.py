@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import json
-
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
@@ -22,30 +20,9 @@ from app.core.security import (
     needs_rehash,
     verify_password,
 )
-from app.models import AuditLog, User
+from app.models import User
 from app.schemas.auth import UserCreateRequest, UserUpdateRequest
-
-
-def _record_audit(
-    db: Session,
-    *,
-    user_id: int | None,
-    action: str,
-    entity_type: str,
-    entity_id: str | None = None,
-    details: dict[str, object] | None = None,
-    ip_address: str | None = None,
-) -> None:
-    db.add(
-        AuditLog(
-            user_id=user_id,
-            action=action,
-            entity_type=entity_type,
-            entity_id=entity_id,
-            details=json.dumps(details) if details is not None else None,
-            ip_address=ip_address,
-        )
-    )
+from app.services.audit_helper import record_audit as _record_audit
 
 
 def authenticate_user(
