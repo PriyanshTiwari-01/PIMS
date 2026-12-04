@@ -23,6 +23,7 @@ from app.database import SessionLocal, create_db_engine, get_db
 from app.routers import auth as auth_router
 from app.routers import batches as batches_router
 from app.routers import medicines as medicines_router
+from app.routers import stock as stock_router
 from app.routers import users as users_router
 
 BASE_DIR = Path(__file__).resolve().parent
@@ -116,6 +117,7 @@ def create_app(
     application.include_router(auth_router.router)
     application.include_router(medicines_router.router)
     application.include_router(batches_router.router)
+    application.include_router(stock_router.router)
     application.include_router(users_router.router)
 
     @application.get("/health", tags=["system"])
