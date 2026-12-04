@@ -20,6 +20,7 @@ from app.core.exceptions import (
 )
 from app.core.security import LoginRateLimiter
 from app.database import SessionLocal, create_db_engine, get_db
+from app.routers import alerts as alerts_router
 from app.routers import auth as auth_router
 from app.routers import batches as batches_router
 from app.routers import medicines as medicines_router
@@ -118,6 +119,7 @@ def create_app(
     application.include_router(medicines_router.router)
     application.include_router(batches_router.router)
     application.include_router(stock_router.router)
+    application.include_router(alerts_router.router)
     application.include_router(users_router.router)
 
     @application.get("/health", tags=["system"])

@@ -7,7 +7,7 @@
 - [x] **Phase 5**: `feat(medicines): service layer + CRUD, search, sort, pagination + tests`
 - [x] **Phase 6**: `feat(batches): batches and ISO expiry handling + tests`
 - [x] **Phase 7**: `feat(stock): stock movements ledger and adjust flow + tests`
-- [ ] **Phase 8**: `feat(alerts): low-stock and expiry alerts + dashboard stats + tests`
+- [x] **Phase 8**: `feat(alerts): low-stock and expiry alerts + dashboard stats + tests`
 - [ ] **Phase 9**: `feat(data): CSV import/export + legacy inventory.db migration + tests`
 - [ ] **Phase 10**: `test: raise coverage, edge cases, fix bugs found`
 - [ ] **Phase 11**: `feat(ui): base layout, CSS tokens, dark mode, login page`
