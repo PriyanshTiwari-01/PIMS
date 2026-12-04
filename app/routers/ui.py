@@ -1,15 +1,16 @@
-"""Server-rendered Jinja2 + HTMX UI routes for PIMS Phases 11 and 12."""
+"""Server-rendered Jinja2 + HTMX UI routes for PIMS."""
 
 from __future__ import annotations
 
 import json
+import tempfile
 from datetime import date
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, quote, urlparse
 
-from fastapi import APIRouter, Depends, Form, Query, Request, Response
+from fastapi import APIRouter, Depends, File, Form, Query, Request, Response, UploadFile
 from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
 from pydantic import ValidationError
@@ -33,17 +34,27 @@ from app.dependencies import (
     get_optional_user,
     get_rate_limiter,
 )
-from app.models import Batch, Medicine, Supplier, User
+from app.models import AuditLog, Batch, Medicine, Supplier, User
+from app.schemas.auth import UserCreateRequest, UserUpdateRequest
 from app.schemas.batch import BatchCreateRequest
 from app.schemas.medicine import MedicineCreateRequest, MedicineUpdateRequest
-from app.schemas.stock import StockAdjustRequest
+from app.schemas.stock import (
+    StockAdjustRequest,
+    StockDispenseRequest,
+    StockMovementCreateRequest,
+)
+from app.schemas.supplier import SupplierCreateRequest, SupplierUpdateRequest
 from app.services import (
     alert_service,
     auth_service,
     batch_service,
+    data_service,
     medicine_service,
     stock_service,
+    supplier_service,
 )
+from app.services.data_service import CsvImportValidationError
+from app.services.legacy_migration import migrate_legacy_db
 from app.services.ui_charts import (
     build_expiry_donut_chart,
     build_form_distribution_chart,
@@ -1047,7 +1058,7 @@ def delete_medicine_submit(
     )
 
 
-# ==================== About & Phase 13 Navigation Targets ====================
+# ==================== About & Phase 13 Operational Pages ====================
 
 
 @router.get("/about", response_class=HTMLResponse)
@@ -1062,80 +1073,1191 @@ def about_page(
     return templates.TemplateResponse(request, "about.html", ctx)
 
 
+# ==================== Stock Alerts (Phase 13) ====================
+
+ALLOWED_ALERT_BUCKETS = {"all", "expired", "expiring_30", "expiring_60", "expiring_90"}
+
+
+def _alerts_query_state(
+    *,
+    q: str | None = None,
+    bucket: str | None = "all",
+    include_zero_stock: str | None = None,
+) -> dict[str, Any]:
+    clean_bucket = (bucket or "all").strip().lower()
+    if clean_bucket not in ALLOWED_ALERT_BUCKETS:
+        clean_bucket = "all"
+    return {
+        "q": (q or "").strip(),
+        "bucket": clean_bucket,
+        "include_zero_stock": _parse_bool_flag(include_zero_stock),
+    }
+
+
+def _alerts_filters_from_hx_url(request: Request) -> dict[str, Any]:
+    current_url = request.headers.get("HX-Current-URL", "")
+    qs = parse_qs(urlparse(current_url).query)
+    return _alerts_query_state(
+        q=qs.get("q", [""])[0],
+        bucket=qs.get("bucket", ["all"])[0],
+        include_zero_stock=qs.get("include_zero_stock", [""])[0],
+    )
+
+
 @router.get("/alerts", response_class=HTMLResponse)
-def alerts_placeholder_page(
+def alerts_page(
     request: Request,
+    q: str | None = Query(default=None),
+    bucket: str = Query(default="all"),
+    include_zero_stock: str | None = Query(default=None),
     db: Session = Depends(get_db),
     current_user: User = Depends(get_ui_user),
     app_settings: Settings = Depends(get_app_settings),
 ) -> HTMLResponse:
-    """Render clean Stock Alerts placeholder until Phase 13."""
-    ctx = _base_context(request, db, current_user, app_settings, active_nav="alerts")
-    ctx.update(
-        {
-            "page_title": "Stock Alerts",
-            "page_subtitle": "Low-stock shortages and 30/60/90-day batch expiry monitoring",
-            "detail_text": "Dedicated alert filters and batch quarantine views will be added in Phase 13. Meanwhile, you can review priority alerts on the Dashboard or filter low-stock items in Inventory.",
-        }
+    """Render the Stock & Expiry Alerts page or HTMX content partial."""
+    filters = _alerts_query_state(
+        q=q, bucket=bucket, include_zero_stock=include_zero_stock
     )
-    return templates.TemplateResponse(request, "coming_soon.html", ctx)
+    overview = alert_service.get_alerts_overview(
+        db,
+        bucket=filters["bucket"],
+        include_zero_stock=filters["include_zero_stock"],
+        q=filters["q"] or None,
+    )
+    content_ctx = {
+        "overview": overview,
+        "filters": filters,
+        "oob_swap": False,
+    }
+    if _is_htmx(request):
+        return templates.TemplateResponse(request, "partials/alerts_content.html", content_ctx)
+
+    ctx = _base_context(request, db, current_user, app_settings, active_nav="alerts")
+    ctx.update(content_ctx)
+    return templates.TemplateResponse(request, "alerts.html", ctx)
+
+
+@router.post("/alerts/batches/{batch_id}/write-off", response_class=HTMLResponse)
+def write_off_expired_batch(
+    request: Request,
+    batch_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_ui_user),
+    client_ip: str = Depends(get_client_ip),
+) -> HTMLResponse:
+    """Write off an expired batch to zero via an audit-backed adjustment movement."""
+    filters = _alerts_filters_from_hx_url(request)
+    batch = db.get(Batch, batch_id)
+    if batch is None:
+        toast_msg = "Batch not found."
+        toast_variant = "error"
+    elif batch.expiry_date >= date.today():
+        toast_msg = f"Batch {batch.batch_no} is not expired."
+        toast_variant = "warning"
+    elif batch.quantity == 0:
+        toast_msg = f"Batch {batch.batch_no} already has 0 stock."
+        toast_variant = "info"
+    else:
+        movement = stock_service.adjust_batch_stock(
+            db,
+            batch_id=batch_id,
+            payload=StockAdjustRequest(
+                new_quantity=0,
+                reason="Expired batch write-off",
+                reference="EXPIRY-WRITEOFF",
+            ),
+            actor=current_user,
+            ip_address=client_ip,
+        )
+        toast_msg = f"Wrote off {abs(movement.quantity_delta)} expired units from {movement.batch_no}."
+        toast_variant = "success"
+
+    overview = alert_service.get_alerts_overview(
+        db,
+        bucket=filters["bucket"],
+        include_zero_stock=filters["include_zero_stock"],
+        q=filters["q"] or None,
+    )
+    return templates.TemplateResponse(
+        request,
+        "partials/alerts_content.html",
+        {"overview": overview, "filters": filters, "oob_swap": False},
+        headers=_hx_trigger_header({"showToast": {"message": toast_msg, "variant": toast_variant}}),
+    )
+
+
+# ==================== Stock Movements Ledger (Phase 13) ====================
+
+
+def _parse_optional_iso_date(raw: str | None) -> tuple[date | None, str]:
+    cleaned = (raw or "").strip()
+    if not cleaned:
+        return None, ""
+    try:
+        return date.fromisoformat(cleaned), cleaned
+    except ValueError:
+        return None, cleaned
+
+
+def _movements_query_state(
+    *,
+    q: str | None = None,
+    movement_type: str | None = None,
+    medicine_id: str | None = None,
+    date_from: str | None = None,
+    date_to: str | None = None,
+    sort_dir: str | None = "desc",
+    page: int = 1,
+) -> tuple[dict[str, Any], str | None]:
+    clean_type = (movement_type or "").strip().lower()
+    if clean_type not in ("in", "out", "adjust"):
+        clean_type = ""
+    parsed_med_id = _parse_optional_int(medicine_id)
+    parsed_from, raw_from = _parse_optional_iso_date(date_from)
+    parsed_to, raw_to = _parse_optional_iso_date(date_to)
+    clean_sort_dir = sort_dir if sort_dir in ("asc", "desc") else "desc"
+
+    error: str | None = None
+    if raw_from and parsed_from is None:
+        error = f"Invalid 'From Date': '{raw_from}'. Use YYYY-MM-DD."
+    elif raw_to and parsed_to is None:
+        error = f"Invalid 'To Date': '{raw_to}'. Use YYYY-MM-DD."
+    elif parsed_from and parsed_to and parsed_from > parsed_to:
+        error = "'From Date' cannot be after 'To Date'."
+        parsed_from = None
+        parsed_to = None
+
+    filters = {
+        "q": (q or "").strip(),
+        "movement_type": clean_type,
+        "medicine_id": parsed_med_id,
+        "date_from": parsed_from.isoformat() if parsed_from else "",
+        "date_to": parsed_to.isoformat() if parsed_to else "",
+        "parsed_from": parsed_from,
+        "parsed_to": parsed_to,
+        "sort_dir": clean_sort_dir,
+        "page": max(1, page),
+    }
+    return filters, error
+
+
+def _movements_filters_from_hx_url(request: Request) -> dict[str, Any]:
+    current_url = request.headers.get("HX-Current-URL", "")
+    qs = parse_qs(urlparse(current_url).query)
+    raw_page = qs.get("page", ["1"])[0]
+    try:
+        page_num = max(1, int(raw_page))
+    except ValueError:
+        page_num = 1
+    filters, _ = _movements_query_state(
+        q=qs.get("q", [""])[0],
+        movement_type=qs.get("movement_type", [""])[0],
+        medicine_id=qs.get("medicine_id", [""])[0],
+        date_from=qs.get("date_from", [""])[0],
+        date_to=qs.get("date_to", [""])[0],
+        sort_dir=qs.get("sort_dir", ["desc"])[0],
+        page=page_num,
+    )
+    return filters
+
+
+def _load_movements_table_data(db: Session, filters: dict[str, Any]) -> dict[str, Any]:
+    result = stock_service.list_movements(
+        db,
+        medicine_id=filters["medicine_id"],
+        movement_type=filters["movement_type"] or None,
+        q=filters["q"] or None,
+        date_from=filters["parsed_from"],
+        date_to=filters["parsed_to"],
+        sort_dir=filters["sort_dir"],
+        page=filters["page"],
+        page_size=20,
+    )
+    if result.total_pages > 0 and filters["page"] > result.total_pages:
+        filters["page"] = result.total_pages
+        result = stock_service.list_movements(
+            db,
+            medicine_id=filters["medicine_id"],
+            movement_type=filters["movement_type"] or None,
+            q=filters["q"] or None,
+            date_from=filters["parsed_from"],
+            date_to=filters["parsed_to"],
+            sort_dir=filters["sort_dir"],
+            page=filters["page"],
+            page_size=20,
+        )
+    return {"result": result, "filters": filters}
+
+
+def _list_active_medicines_and_batches(db: Session) -> tuple[list[Any], list[Any]]:
+    meds = medicine_service.list_medicines(
+        db, active_only=True, sort_by="name", sort_dir="asc", page=1, page_size=100
+    ).items
+    batches = batch_service.list_batches(
+        db, in_stock_only=False, sort_by="expiry_date", sort_dir="asc", page=1, page_size=100
+    ).items
+    return meds, batches
 
 
 @router.get("/movements", response_class=HTMLResponse)
-def movements_placeholder_page(
+def movements_page(
     request: Request,
+    q: str | None = Query(default=None),
+    movement_type: str | None = Query(default=None),
+    medicine_id: str | None = Query(default=None),
+    date_from: str | None = Query(default=None),
+    date_to: str | None = Query(default=None),
+    sort_dir: str | None = Query(default="desc"),
+    page: int = Query(default=1, ge=1),
     db: Session = Depends(get_db),
     current_user: User = Depends(get_ui_user),
     app_settings: Settings = Depends(get_app_settings),
 ) -> HTMLResponse:
-    """Render clean Stock Movements placeholder until Phase 13."""
-    ctx = _base_context(request, db, current_user, app_settings, active_nav="movements")
-    ctx.update(
-        {
-            "page_title": "Stock Movements",
-            "page_subtitle": "Immutable audit ledger of stock receipts, dispensing, and adjustments",
-            "detail_text": "The full searchable movements ledger and FEFO dispense drawer will be added in Phase 13. Recent movements are visible on the Dashboard and quick adjustments are available per batch in Inventory.",
-        }
+    """Render the Stock Movements ledger page or HTMX table partial."""
+    filters, filter_error = _movements_query_state(
+        q=q,
+        movement_type=movement_type,
+        medicine_id=medicine_id,
+        date_from=date_from,
+        date_to=date_to,
+        sort_dir=sort_dir,
+        page=page,
     )
-    return templates.TemplateResponse(request, "coming_soon.html", ctx)
+    table_ctx = _load_movements_table_data(db, filters)
+    table_ctx["oob_swap"] = False
+
+    if _is_htmx(request):
+        return templates.TemplateResponse(request, "partials/movements_table.html", table_ctx)
+
+    medicines, _ = _list_active_medicines_and_batches(db)
+    ctx = _base_context(request, db, current_user, app_settings, active_nav="movements")
+    ctx.update(table_ctx)
+    ctx["medicines"] = medicines
+    ctx["filter_error"] = filter_error
+    return templates.TemplateResponse(request, "movements.html", ctx)
+
+
+@router.get("/movements/dispense", response_class=HTMLResponse)
+def dispense_drawer(
+    request: Request,
+    db: Session = Depends(get_db),
+    _current_user: User = Depends(get_ui_user),
+) -> HTMLResponse:
+    """Render the FEFO Dispense Stock slide-over drawer."""
+    medicines, _ = _list_active_medicines_and_batches(db)
+    return templates.TemplateResponse(
+        request,
+        "partials/dispense_drawer_form.html",
+        {
+            "medicines": medicines,
+            "error": None,
+            "form_data": {
+                "medicine_id": "",
+                "quantity": 1,
+                "reason": "Dispensed to patient",
+                "reference": "",
+            },
+        },
+    )
+
+
+@router.post("/movements/dispense", response_class=HTMLResponse)
+def dispense_submit(
+    request: Request,
+    medicine_id: str = Form(default=""),
+    quantity: str = Form(default="1"),
+    reason: str = Form(default="Dispensed to patient"),
+    reference: str = Form(default=""),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_ui_user),
+    client_ip: str = Depends(get_client_ip),
+) -> HTMLResponse:
+    """Dispense stock across non-expired batches in FEFO order and refresh ledger OOB."""
+    medicines, _ = _list_active_medicines_and_batches(db)
+    form_data = {
+        "medicine_id": medicine_id,
+        "quantity": quantity,
+        "reason": reason,
+        "reference": reference,
+    }
+    try:
+        parsed_med_id = _parse_optional_int(medicine_id)
+        if parsed_med_id is None:
+            raise ValidationDomainError("Please select a medicine to dispense.")
+        parsed_qty = int(quantity)
+        payload = StockDispenseRequest(
+            medicine_id=parsed_med_id,
+            quantity=parsed_qty,
+            reason=reason,
+            reference=reference or None,
+        )
+        dispense_res = stock_service.dispense_stock(
+            db, payload=payload, actor=current_user, ip_address=client_ip
+        )
+    except (ValueError, ValidationError, NotFoundError, ConflictError, ValidationDomainError) as exc:
+        err_msg = _extract_validation_message(exc) if isinstance(exc, ValidationError) else str(exc)
+        return templates.TemplateResponse(
+            request,
+            "partials/dispense_drawer_form.html",
+            {"medicines": medicines, "error": err_msg, "form_data": form_data},
+        )
+
+    filters = _movements_filters_from_hx_url(request)
+    filters["page"] = 1
+    table_ctx = _load_movements_table_data(db, filters)
+    table_ctx["oob_swap"] = True
+    return templates.TemplateResponse(
+        request,
+        "partials/movements_table.html",
+        table_ctx,
+        headers=_hx_trigger_header(
+            {
+                "closeDrawer": True,
+                "showToast": {
+                    "message": f"Dispensed {dispense_res.total_dispensed} units (FEFO).",
+                    "variant": "success",
+                },
+            }
+        ),
+    )
+
+
+@router.get("/movements/adjust", response_class=HTMLResponse)
+def stock_adjust_drawer(
+    request: Request,
+    db: Session = Depends(get_db),
+    _current_user: User = Depends(get_ui_user),
+) -> HTMLResponse:
+    """Render the Adjust / Receive Batch Stock slide-over drawer."""
+    _, batches = _list_active_medicines_and_batches(db)
+    return templates.TemplateResponse(
+        request,
+        "partials/stock_adjust_drawer_form.html",
+        {
+            "batches": batches,
+            "error": None,
+            "form_data": {
+                "batch_id": "",
+                "mode": "in",
+                "quantity_value": 10,
+                "reason": "Supplier restock",
+                "reference": "",
+            },
+        },
+    )
+
+
+@router.post("/movements/adjust", response_class=HTMLResponse)
+def stock_adjust_submit(
+    request: Request,
+    batch_id: str = Form(default=""),
+    mode: str = Form(default="in"),
+    quantity_value: str = Form(default="0"),
+    reason: str = Form(default=""),
+    reference: str = Form(default=""),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_ui_user),
+    client_ip: str = Depends(get_client_ip),
+) -> HTMLResponse:
+    """Record a receipt or physical count adjustment on a batch and update ledger OOB."""
+    _, batches = _list_active_medicines_and_batches(db)
+    form_data = {
+        "batch_id": batch_id,
+        "mode": mode,
+        "quantity_value": quantity_value,
+        "reason": reason,
+        "reference": reference,
+    }
+    try:
+        parsed_batch_id = _parse_optional_int(batch_id)
+        if parsed_batch_id is None:
+            raise ValidationDomainError("Please select a batch.")
+        qty_int = int(quantity_value)
+        if mode == "in":
+            mv = stock_service.record_movement(
+                db,
+                payload=StockMovementCreateRequest(
+                    batch_id=parsed_batch_id,
+                    movement_type="in",
+                    quantity_delta=qty_int,
+                    reason=reason,
+                    reference=reference or None,
+                ),
+                actor=current_user,
+                ip_address=client_ip,
+            )
+        elif mode == "adjust_count":
+            mv = stock_service.adjust_batch_stock(
+                db,
+                batch_id=parsed_batch_id,
+                payload=StockAdjustRequest(
+                    new_quantity=qty_int,
+                    reason=reason,
+                    reference=reference or None,
+                ),
+                actor=current_user,
+                ip_address=client_ip,
+            )
+        else:
+            mv = stock_service.adjust_batch_stock(
+                db,
+                batch_id=parsed_batch_id,
+                payload=StockAdjustRequest(
+                    quantity_delta=qty_int,
+                    reason=reason,
+                    reference=reference or None,
+                ),
+                actor=current_user,
+                ip_address=client_ip,
+            )
+    except (ValueError, ValidationError, NotFoundError, ConflictError, ValidationDomainError) as exc:
+        err_msg = _extract_validation_message(exc) if isinstance(exc, ValidationError) else str(exc)
+        return templates.TemplateResponse(
+            request,
+            "partials/stock_adjust_drawer_form.html",
+            {"batches": batches, "error": err_msg, "form_data": form_data},
+        )
+
+    filters = _movements_filters_from_hx_url(request)
+    filters["page"] = 1
+    table_ctx = _load_movements_table_data(db, filters)
+    table_ctx["oob_swap"] = True
+    return templates.TemplateResponse(
+        request,
+        "partials/movements_table.html",
+        table_ctx,
+        headers=_hx_trigger_header(
+            {
+                "closeDrawer": True,
+                "showToast": {
+                    "message": f"Batch {mv.batch_no} stock updated to {mv.quantity_after} units.",
+                    "variant": "success",
+                },
+            }
+        ),
+    )
+
+
+# ==================== Suppliers (Phase 13) ====================
+
+
+def _suppliers_query_state(
+    *,
+    q: str | None = None,
+    active_only: str | None = "true",
+    page: int = 1,
+) -> dict[str, Any]:
+    active_status, active_bool = _parse_active_status(active_only)
+    return {
+        "q": (q or "").strip(),
+        "active_status": active_status,
+        "active_bool": active_bool,
+        "page": max(1, page),
+    }
+
+
+def _suppliers_filters_from_hx_url(request: Request) -> dict[str, Any]:
+    current_url = request.headers.get("HX-Current-URL", "")
+    qs = parse_qs(urlparse(current_url).query)
+    raw_page = qs.get("page", ["1"])[0]
+    try:
+        page_num = max(1, int(raw_page))
+    except ValueError:
+        page_num = 1
+    return _suppliers_query_state(
+        q=qs.get("q", [""])[0],
+        active_only=qs.get("active_only", ["true"])[0],
+        page=page_num,
+    )
+
+
+def _load_suppliers_table_data(db: Session, filters: dict[str, Any]) -> dict[str, Any]:
+    result = supplier_service.list_suppliers(
+        db,
+        q=filters["q"] or None,
+        active_only=filters["active_bool"],
+        page=filters["page"],
+        page_size=15,
+    )
+    if result.total_pages > 0 and filters["page"] > result.total_pages:
+        filters["page"] = result.total_pages
+        result = supplier_service.list_suppliers(
+            db,
+            q=filters["q"] or None,
+            active_only=filters["active_bool"],
+            page=filters["page"],
+            page_size=15,
+        )
+    return {"result": result, "filters": filters}
 
 
 @router.get("/suppliers", response_class=HTMLResponse)
-def suppliers_placeholder_page(
+def suppliers_page(
     request: Request,
+    q: str | None = Query(default=None),
+    active_only: str | None = Query(default="true"),
+    page: int = Query(default=1, ge=1),
     db: Session = Depends(get_db),
     current_user: User = Depends(get_ui_user),
     app_settings: Settings = Depends(get_app_settings),
 ) -> HTMLResponse:
-    """Render clean Suppliers placeholder until Phase 13."""
+    """Render the Suppliers directory page or HTMX table partial."""
+    filters = _suppliers_query_state(q=q, active_only=active_only, page=page)
+    table_ctx = _load_suppliers_table_data(db, filters)
+    table_ctx["current_user"] = current_user
+    table_ctx["oob_swap"] = False
+
+    if _is_htmx(request):
+        return templates.TemplateResponse(request, "partials/suppliers_table.html", table_ctx)
+
     ctx = _base_context(request, db, current_user, app_settings, active_nav="suppliers")
-    ctx.update(
+    ctx.update(table_ctx)
+    return templates.TemplateResponse(request, "suppliers.html", ctx)
+
+
+@router.get("/suppliers/new", response_class=HTMLResponse)
+def new_supplier_drawer(
+    request: Request,
+    _current_user: User = Depends(get_ui_user),
+) -> HTMLResponse:
+    """Render the Add Supplier slide-over drawer."""
+    return templates.TemplateResponse(
+        request,
+        "partials/supplier_drawer_form.html",
         {
-            "page_title": "Suppliers",
-            "page_subtitle": "Pharmaceutical distributors and vendor directory",
-            "detail_text": "Supplier directory management will be added in Phase 13. Existing suppliers are available for assignment in the Inventory add/edit drawer.",
-        }
+            "mode": "create",
+            "supplier_id": None,
+            "error": None,
+            "form_data": {
+                "name": "",
+                "contact_name": "",
+                "phone": "",
+                "email": "",
+                "address": "",
+                "notes": "",
+                "is_active": True,
+            },
+        },
     )
-    return templates.TemplateResponse(request, "coming_soon.html", ctx)
+
+
+@router.post("/suppliers", response_class=HTMLResponse)
+def create_supplier_submit(
+    request: Request,
+    name: str = Form(default=""),
+    contact_name: str = Form(default=""),
+    phone: str = Form(default=""),
+    email: str = Form(default=""),
+    address: str = Form(default=""),
+    notes: str = Form(default=""),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_ui_user),
+    client_ip: str = Depends(get_client_ip),
+) -> HTMLResponse:
+    """Create a supplier from the drawer form and swap updated table OOB."""
+    form_data = {
+        "name": name,
+        "contact_name": contact_name,
+        "phone": phone,
+        "email": email,
+        "address": address,
+        "notes": notes,
+        "is_active": True,
+    }
+    try:
+        payload = SupplierCreateRequest(
+            name=name,
+            contact_name=contact_name or None,
+            phone=phone or None,
+            email=email or None,
+            address=address or None,
+            notes=notes or None,
+        )
+        created = supplier_service.create_supplier(
+            db, payload=payload, actor=current_user, ip_address=client_ip
+        )
+    except (ValueError, ValidationError, ConflictError, ValidationDomainError) as exc:
+        err_msg = _extract_validation_message(exc) if isinstance(exc, ValidationError) else str(exc)
+        return templates.TemplateResponse(
+            request,
+            "partials/supplier_drawer_form.html",
+            {"mode": "create", "supplier_id": None, "error": err_msg, "form_data": form_data},
+        )
+
+    filters = _suppliers_filters_from_hx_url(request)
+    filters["page"] = 1
+    table_ctx = _load_suppliers_table_data(db, filters)
+    table_ctx["current_user"] = current_user
+    table_ctx["oob_swap"] = True
+    return templates.TemplateResponse(
+        request,
+        "partials/suppliers_table.html",
+        table_ctx,
+        headers=_hx_trigger_header(
+            {
+                "closeDrawer": True,
+                "showToast": {"message": f"Added supplier {created.name}.", "variant": "success"},
+            }
+        ),
+    )
+
+
+@router.get("/suppliers/{supplier_id}/edit", response_class=HTMLResponse)
+def edit_supplier_drawer(
+    request: Request,
+    supplier_id: int,
+    db: Session = Depends(get_db),
+    _current_user: User = Depends(get_ui_user),
+) -> HTMLResponse:
+    """Render the Edit Supplier slide-over drawer."""
+    try:
+        sup = supplier_service.get_supplier(db, supplier_id)
+    except NotFoundError as exc:
+        return HTMLResponse(
+            f'<div class="drawer-header"><h2 id="drawer-title" class="drawer-title">Not Found</h2>'
+            f'<button type="button" class="icon-btn" data-drawer-close aria-label="Close drawer">&times;</button></div>'
+            f'<div class="drawer-body"><div class="banner banner-danger">{exc}</div></div>',
+            status_code=404,
+        )
+
+    return templates.TemplateResponse(
+        request,
+        "partials/supplier_drawer_form.html",
+        {
+            "mode": "edit",
+            "supplier_id": sup.id,
+            "error": None,
+            "form_data": {
+                "name": sup.name,
+                "contact_name": sup.contact_name or "",
+                "phone": sup.phone or "",
+                "email": sup.email or "",
+                "address": sup.address or "",
+                "notes": sup.notes or "",
+                "is_active": sup.is_active,
+            },
+        },
+    )
+
+
+@router.post("/suppliers/{supplier_id}/edit", response_class=HTMLResponse)
+def edit_supplier_submit(
+    request: Request,
+    supplier_id: int,
+    name: str = Form(default=""),
+    contact_name: str = Form(default=""),
+    phone: str = Form(default=""),
+    email: str = Form(default=""),
+    address: str = Form(default=""),
+    notes: str = Form(default=""),
+    is_active: str | None = Form(default=None),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_ui_user),
+    client_ip: str = Depends(get_client_ip),
+) -> HTMLResponse:
+    """Update a supplier from the drawer form and swap updated table OOB."""
+    active_bool = _parse_bool_flag(is_active)
+    form_data = {
+        "name": name,
+        "contact_name": contact_name,
+        "phone": phone,
+        "email": email,
+        "address": address,
+        "notes": notes,
+        "is_active": active_bool,
+    }
+    try:
+        payload = SupplierUpdateRequest(
+            name=name,
+            contact_name=contact_name or None,
+            phone=phone or None,
+            email=email or None,
+            address=address or None,
+            notes=notes or None,
+            is_active=active_bool,
+        )
+        updated = supplier_service.update_supplier(
+            db, supplier_id=supplier_id, payload=payload, actor=current_user, ip_address=client_ip
+        )
+    except (ValueError, ValidationError, ConflictError, NotFoundError, ValidationDomainError) as exc:
+        err_msg = _extract_validation_message(exc) if isinstance(exc, ValidationError) else str(exc)
+        return templates.TemplateResponse(
+            request,
+            "partials/supplier_drawer_form.html",
+            {
+                "mode": "edit",
+                "supplier_id": supplier_id,
+                "error": err_msg,
+                "form_data": form_data,
+            },
+        )
+
+    filters = _suppliers_filters_from_hx_url(request)
+    table_ctx = _load_suppliers_table_data(db, filters)
+    table_ctx["current_user"] = current_user
+    table_ctx["oob_swap"] = True
+    return templates.TemplateResponse(
+        request,
+        "partials/suppliers_table.html",
+        table_ctx,
+        headers=_hx_trigger_header(
+            {
+                "closeDrawer": True,
+                "showToast": {"message": f"Saved changes to {updated.name}.", "variant": "success"},
+            }
+        ),
+    )
+
+
+@router.post("/suppliers/{supplier_id}/delete", response_class=HTMLResponse)
+def delete_supplier_submit(
+    request: Request,
+    supplier_id: int,
+    soft: bool = Query(default=False),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_ui_user),
+    client_ip: str = Depends(get_client_ip),
+) -> HTMLResponse:
+    """Admin-only delete or soft-deactivate action returning updated suppliers table."""
+    filters = _suppliers_filters_from_hx_url(request)
+    if current_user.role != "admin":
+        table_ctx = _load_suppliers_table_data(db, filters)
+        table_ctx["current_user"] = current_user
+        table_ctx["oob_swap"] = False
+        return templates.TemplateResponse(
+            request,
+            "partials/suppliers_table.html",
+            table_ctx,
+            status_code=403,
+            headers=_hx_trigger_header(
+                {"showToast": {"message": "Only administrators can delete suppliers.", "variant": "error"}}
+            ),
+        )
+
+    try:
+        supplier_service.delete_supplier(
+            db, supplier_id=supplier_id, actor=current_user, soft=soft, ip_address=client_ip
+        )
+        toast_msg = "Supplier deactivated." if soft else "Supplier deleted."
+        toast_variant = "success"
+    except (ConflictError, NotFoundError) as exc:
+        toast_msg = str(exc)
+        toast_variant = "warning"
+
+    table_ctx = _load_suppliers_table_data(db, filters)
+    table_ctx["current_user"] = current_user
+    table_ctx["oob_swap"] = False
+    return templates.TemplateResponse(
+        request,
+        "partials/suppliers_table.html",
+        table_ctx,
+        headers=_hx_trigger_header({"showToast": {"message": toast_msg, "variant": toast_variant}}),
+    )
+
+
+# ==================== Settings, Users & Data Tools (Phase 13) ====================
+
+
+def _list_recent_audit_logs(db: Session, limit: int = 15) -> list[dict[str, Any]]:
+    rows = db.execute(
+        select(AuditLog, User.username)
+        .outerjoin(User, AuditLog.user_id == User.id)
+        .order_by(AuditLog.created_at.desc(), AuditLog.id.desc())
+        .limit(limit)
+    ).all()
+    return [
+        {
+            "created_at": row[0].created_at,
+            "action": row[0].action,
+            "entity_type": row[0].entity_type,
+            "entity_id": row[0].entity_id,
+            "username": row[1],
+        }
+        for row in rows
+    ]
 
 
 @router.get("/settings", response_class=HTMLResponse)
-def settings_placeholder_page(
+def settings_page(
     request: Request,
     db: Session = Depends(get_db),
     current_user: User = Depends(get_ui_user),
     app_settings: Settings = Depends(get_app_settings),
 ) -> HTMLResponse:
-    """Render clean Settings placeholder until Phase 13."""
+    """Render the Settings & Administration page."""
     ctx = _base_context(request, db, current_user, app_settings, active_nav="settings")
-    ctx.update(
+    if current_user.role == "admin":
+        ctx["users"] = auth_service.list_users(db)
+        ctx["audit_logs"] = _list_recent_audit_logs(db)
+    else:
+        ctx["users"] = []
+        ctx["audit_logs"] = []
+    ctx["oob_swap"] = False
+    return templates.TemplateResponse(request, "settings.html", ctx)
+
+
+@router.post("/settings/import-csv", response_class=HTMLResponse)
+async def settings_import_csv(
+    request: Request,
+    file: UploadFile = File(...),
+    on_duplicate_batch: str = Form(default="skip"),
+    dry_run: str | None = Form(default=None),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_ui_user),
+    client_ip: str = Depends(get_client_ip),
+) -> HTMLResponse:
+    """Run CSV inventory import from Settings and render inline summary report."""
+    is_dry_run = _parse_bool_flag(dry_run)
+    policy = on_duplicate_batch if on_duplicate_batch in ("skip", "adjust") else "skip"
+    raw_bytes = await file.read()
+    try:
+        csv_text = raw_bytes.decode("utf-8")
+        report = data_service.import_inventory_csv(
+            db,
+            csv_text=csv_text,
+            actor=current_user,
+            filename=file.filename,
+            dry_run=is_dry_run,
+            on_duplicate_batch=policy,  # type: ignore[arg-type]
+            strict=True,
+            ip_address=client_ip,
+        )
+        if is_dry_run:
+            db.rollback()
+    except UnicodeDecodeError:
+        return templates.TemplateResponse(
+            request,
+            "partials/data_import_result.html",
+            {
+                "title": "CSV Import",
+                "error": "CSV file must be UTF-8 encoded.",
+                "errors": [],
+                "summary_items": [],
+                "dry_run": is_dry_run,
+            },
+        )
+    except CsvImportValidationError as exc:
+        return templates.TemplateResponse(
+            request,
+            "partials/data_import_result.html",
+            {
+                "title": "CSV Import",
+                "error": str(exc),
+                "errors": exc.report.errors,
+                "summary_items": [],
+                "dry_run": is_dry_run,
+            },
+        )
+    except ValidationDomainError as exc:
+        return templates.TemplateResponse(
+            request,
+            "partials/data_import_result.html",
+            {
+                "title": "CSV Import",
+                "error": str(exc),
+                "errors": [],
+                "summary_items": [],
+                "dry_run": is_dry_run,
+            },
+        )
+
+    summary_items = [
+        f"Rows processed: {report.rows_processed}",
+        f"Medicines created: {report.medicines_created}, Suppliers created: {report.suppliers_created}",
+        f"Batches created: {report.batches_created}, Adjusted: {report.batches_adjusted}, Skipped: {report.batches_skipped}",
+        f"Stock movements recorded: {report.stock_movements_created}",
+    ]
+    return templates.TemplateResponse(
+        request,
+        "partials/data_import_result.html",
         {
-            "page_title": "Settings",
-            "page_subtitle": "User administration, CSV import/export, and legacy migration",
-            "detail_text": "Admin settings, user management, and CSV/legacy import tools will be added in Phase 13. You can update your own password from the user menu in the top bar.",
-        }
+            "title": "CSV Import Complete",
+            "error": None,
+            "errors": [],
+            "summary_items": summary_items,
+            "dry_run": is_dry_run,
+        },
+        headers=_hx_trigger_header(
+            {
+                "showToast": {
+                    "message": "CSV dry run complete." if is_dry_run else "CSV import completed.",
+                    "variant": "success",
+                }
+            }
+        ),
     )
-    return templates.TemplateResponse(request, "coming_soon.html", ctx)
+
+
+@router.post("/settings/migrate-legacy", response_class=HTMLResponse)
+async def settings_migrate_legacy(
+    request: Request,
+    file: UploadFile = File(...),
+    dry_run: str | None = Form(default=None),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_ui_user),
+    client_ip: str = Depends(get_client_ip),
+) -> HTMLResponse:
+    """Admin-only legacy inventory.db migration from Settings."""
+    if current_user.role != "admin":
+        return templates.TemplateResponse(
+            request,
+            "partials/data_import_result.html",
+            {
+                "title": "Legacy Migration",
+                "error": "Only administrators can run legacy database migration.",
+                "errors": [],
+                "summary_items": [],
+                "dry_run": False,
+            },
+            status_code=403,
+        )
+
+    is_dry_run = _parse_bool_flag(dry_run)
+    raw_bytes = await file.read()
+    if not raw_bytes:
+        return templates.TemplateResponse(
+            request,
+            "partials/data_import_result.html",
+            {
+                "title": "Legacy Migration",
+                "error": "Uploaded legacy database file is empty.",
+                "errors": [],
+                "summary_items": [],
+                "dry_run": is_dry_run,
+            },
+        )
+
+    try:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            db_path = Path(tmp_dir) / "legacy_inventory.db"
+            db_path.write_bytes(raw_bytes)
+            report = migrate_legacy_db(
+                db,
+                db_path,
+                actor=current_user,
+                dry_run=is_dry_run,
+                ip_address=client_ip,
+            )
+            if is_dry_run:
+                db.rollback()
+    except ValidationDomainError as exc:
+        return templates.TemplateResponse(
+            request,
+            "partials/data_import_result.html",
+            {
+                "title": "Legacy Migration",
+                "error": str(exc),
+                "errors": [],
+                "summary_items": [],
+                "dry_run": is_dry_run,
+            },
+        )
+
+    summary_items = [
+        f"Users migrated: {report.users_migrated} (skipped: {report.users_skipped}; password reset forced)",
+        f"Medicines created: {report.medicines_created}, Batches created: {report.batches_created} (skipped: {report.batches_skipped})",
+        f"Stock movements recorded: {report.stock_movements_created}",
+    ]
+    return templates.TemplateResponse(
+        request,
+        "partials/data_import_result.html",
+        {
+            "title": "Legacy Migration Complete",
+            "error": None,
+            "errors": report.errors + report.warnings,
+            "summary_items": summary_items,
+            "dry_run": is_dry_run,
+        },
+        headers=_hx_trigger_header(
+            {
+                "showToast": {
+                    "message": "Legacy migration preview ready." if is_dry_run else "Legacy migration complete.",
+                    "variant": "success",
+                }
+            }
+        ),
+    )
+
+
+@router.get("/settings/users/new", response_class=HTMLResponse)
+def new_user_drawer(
+    request: Request,
+    current_user: User = Depends(get_ui_user),
+) -> HTMLResponse:
+    """Admin-only Add User slide-over drawer."""
+    if current_user.role != "admin":
+        return HTMLResponse('<div class="banner banner-danger">Administrator access required.</div>', status_code=403)
+    return templates.TemplateResponse(
+        request,
+        "partials/user_drawer_form.html",
+        {
+            "mode": "create",
+            "target_user_id": None,
+            "error": None,
+            "form_data": {
+                "username": "",
+                "full_name": "",
+                "role": "pharmacist",
+                "is_active": True,
+                "must_reset_password": True,
+            },
+        },
+    )
+
+
+@router.post("/settings/users", response_class=HTMLResponse)
+def create_user_submit(
+    request: Request,
+    username: str = Form(default=""),
+    full_name: str = Form(default=""),
+    role: str = Form(default="pharmacist"),
+    password: str = Form(default=""),
+    must_reset_password: str | None = Form(default=None),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_ui_user),
+    client_ip: str = Depends(get_client_ip),
+) -> HTMLResponse:
+    """Admin-only user creation from Settings drawer."""
+    if current_user.role != "admin":
+        return HTMLResponse('<div class="banner banner-danger">Administrator access required.</div>', status_code=403)
+
+    reset_flag = _parse_bool_flag(must_reset_password)
+    form_data = {
+        "username": username,
+        "full_name": full_name,
+        "role": role,
+        "is_active": True,
+        "must_reset_password": reset_flag,
+    }
+    try:
+        payload = UserCreateRequest(
+            username=username.strip(),
+            full_name=full_name,
+            role=role,  # type: ignore[arg-type]
+            password=password,
+            must_reset_password=reset_flag,
+        )
+        created = auth_service.create_user(
+            db, payload=payload, actor=current_user, ip_address=client_ip
+        )
+    except (ValueError, ValidationError, ConflictError, ValidationDomainError) as exc:
+        err_msg = _extract_validation_message(exc) if isinstance(exc, ValidationError) else str(exc)
+        return templates.TemplateResponse(
+            request,
+            "partials/user_drawer_form.html",
+            {"mode": "create", "target_user_id": None, "error": err_msg, "form_data": form_data},
+        )
+
+    return templates.TemplateResponse(
+        request,
+        "partials/settings_users_table.html",
+        {"users": auth_service.list_users(db), "oob_swap": True},
+        headers=_hx_trigger_header(
+            {
+                "closeDrawer": True,
+                "showToast": {"message": f"Created user @{created.username}.", "variant": "success"},
+            }
+        ),
+    )
+
+
+@router.get("/settings/users/{target_user_id}/edit", response_class=HTMLResponse)
+def edit_user_drawer(
+    request: Request,
+    target_user_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_ui_user),
+) -> HTMLResponse:
+    """Admin-only Edit User slide-over drawer."""
+    if current_user.role != "admin":
+        return HTMLResponse('<div class="banner banner-danger">Administrator access required.</div>', status_code=403)
+    target = db.get(User, target_user_id)
+    if target is None:
+        return HTMLResponse(
+            '<div class="drawer-header"><h2 id="drawer-title" class="drawer-title">Not Found</h2>'
+            '<button type="button" class="icon-btn" data-drawer-close aria-label="Close drawer">&times;</button></div>'
+            '<div class="drawer-body"><div class="banner banner-danger">User not found.</div></div>',
+            status_code=404,
+        )
+    return templates.TemplateResponse(
+        request,
+        "partials/user_drawer_form.html",
+        {
+            "mode": "edit",
+            "target_user_id": target.id,
+            "error": None,
+            "form_data": {
+                "username": target.username,
+                "full_name": target.full_name,
+                "role": target.role,
+                "is_active": target.is_active,
+                "must_reset_password": target.must_reset_password,
+            },
+        },
+    )
+
+
+@router.post("/settings/users/{target_user_id}/edit", response_class=HTMLResponse)
+def edit_user_submit(
+    request: Request,
+    target_user_id: int,
+    full_name: str = Form(default=""),
+    role: str = Form(default="pharmacist"),
+    is_active: str | None = Form(default=None),
+    must_reset_password: str | None = Form(default=None),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_ui_user),
+    client_ip: str = Depends(get_client_ip),
+) -> HTMLResponse:
+    """Admin-only user update from Settings drawer."""
+    if current_user.role != "admin":
+        return HTMLResponse('<div class="banner banner-danger">Administrator access required.</div>', status_code=403)
+
+    target = db.get(User, target_user_id)
+    target_username = target.username if target else str(target_user_id)
+    active_flag = _parse_bool_flag(is_active)
+    reset_flag = _parse_bool_flag(must_reset_password)
+    form_data = {
+        "username": target_username,
+        "full_name": full_name,
+        "role": role,
+        "is_active": active_flag,
+        "must_reset_password": reset_flag,
+    }
+    try:
+        payload = UserUpdateRequest(
+            full_name=full_name,
+            role=role,  # type: ignore[arg-type]
+            is_active=active_flag,
+            must_reset_password=reset_flag,
+        )
+        updated = auth_service.update_user(
+            db, user_id=target_user_id, payload=payload, actor=current_user, ip_address=client_ip
+        )
+    except (ValueError, ValidationError, NotFoundError, ValidationDomainError) as exc:
+        err_msg = _extract_validation_message(exc) if isinstance(exc, ValidationError) else str(exc)
+        return templates.TemplateResponse(
+            request,
+            "partials/user_drawer_form.html",
+            {
+                "mode": "edit",
+                "target_user_id": target_user_id,
+                "error": err_msg,
+                "form_data": form_data,
+            },
+        )
+
+    return templates.TemplateResponse(
+        request,
+        "partials/settings_users_table.html",
+        {"users": auth_service.list_users(db), "oob_swap": True},
+        headers=_hx_trigger_header(
+            {
+                "closeDrawer": True,
+                "showToast": {"message": f"Updated user @{updated.username}.", "variant": "success"},
+            }
+        ),
+    )
 
 
 def build_login_redirect_response(request: Request, next_url: str) -> Response:

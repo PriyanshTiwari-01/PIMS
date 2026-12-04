@@ -26,6 +26,7 @@ from app.routers import batches as batches_router
 from app.routers import data as data_router
 from app.routers import medicines as medicines_router
 from app.routers import stock as stock_router
+from app.routers import suppliers as suppliers_router
 from app.routers import ui as ui_router
 from app.routers import users as users_router
 from app.services.data_service import CsvImportValidationError
@@ -141,6 +142,7 @@ def create_app(
     application.include_router(medicines_router.router)
     application.include_router(batches_router.router)
     application.include_router(stock_router.router)
+    application.include_router(suppliers_router.router)
     application.include_router(alerts_router.router)
     application.include_router(data_router.router)
     application.include_router(users_router.router)

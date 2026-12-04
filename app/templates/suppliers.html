@@ -1,0 +1,76 @@
+{% extends "base.html" %}
+{% block title %}Suppliers{% endblock %}
+
+{% block content %}
+<div class="page-header">
+  <div>
+    <h1 class="page-title">Suppliers &amp; Distributors</h1>
+    <p class="page-subtitle">Manage pharmaceutical vendors and inspect linked inventory items</p>
+  </div>
+  <div class="page-actions">
+    <button
+      type="button"
+      class="btn btn-primary"
+      hx-get="/suppliers/new"
+      hx-target="#drawer-content"
+      hx-swap="innerHTML"
+    >
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true">
+        <line x1="12" y1="5" x2="12" y2="19"/>
+        <line x1="5" y1="12" x2="19" y2="12"/>
+      </svg>
+      Add Supplier
+    </button>
+  </div>
+</div>
+
+<form
+  id="suppliers-filters"
+  class="filter-bar"
+  action="/suppliers"
+  method="get"
+  hx-get="/suppliers"
+  hx-target="#suppliers-table-region"
+  hx-swap="innerHTML"
+  hx-push-url="true"
+  hx-trigger="change from:select, submit"
+>
+  <input type="hidden" name="page" value="1">
+
+  <div class="filter-field is-grow">
+    <label class="field-label" for="sup-q">Search suppliers</label>
+    <input
+      id="sup-q"
+      name="q"
+      type="search"
+      class="input"
+      value="{{ filters.q }}"
+      placeholder="Supplier name, contact person, phone, email, or address..."
+      hx-get="/suppliers"
+      hx-target="#suppliers-table-region"
+      hx-swap="innerHTML"
+      hx-push-url="true"
+      hx-include="#suppliers-filters"
+      hx-trigger="keyup changed delay:300ms, search"
+    >
+  </div>
+
+  <div class="filter-field" style="min-width:140px;">
+    <label class="field-label" for="sup-status">Status</label>
+    <select id="sup-status" name="active_only" class="select">
+      <option value="true" {% if filters.active_status == 'true' %}selected{% endif %}>Active only</option>
+      <option value="false" {% if filters.active_status == 'false' %}selected{% endif %}>Inactive only</option>
+      <option value="all" {% if filters.active_status == 'all' %}selected{% endif %}>All suppliers</option>
+    </select>
+  </div>
+
+  <div class="filter-field" style="min-width:auto;">
+    <span class="field-label" aria-hidden="true">&nbsp;</span>
+    <a href="/suppliers" class="btn btn-secondary">Reset</a>
+  </div>
+</form>
+
+<div id="suppliers-table-region">
+  {% include "partials/suppliers_table.html" %}
+</div>
+{% endblock %}

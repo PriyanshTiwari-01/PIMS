@@ -1,0 +1,68 @@
+<div class="drawer-header">
+  <h2 id="drawer-title" class="drawer-title">Adjust or Receive Batch Stock</h2>
+  <button type="button" class="icon-btn" data-drawer-close aria-label="Close drawer">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+      <line x1="18" y1="6" x2="6" y2="18"/>
+      <line x1="6" y1="6" x2="18" y2="18"/>
+    </svg>
+  </button>
+</div>
+
+<form
+  hx-post="/movements/adjust"
+  hx-target="#drawer-content"
+  hx-swap="innerHTML"
+  style="display:flex;flex-direction:column;flex:1;min-height:0;"
+>
+  <div class="drawer-body">
+    {% if error %}
+      <div class="banner banner-danger" role="alert">
+        <span>{{ error }}</span>
+      </div>
+    {% endif %}
+
+    <div class="form-grid">
+      <div class="form-field is-full">
+        <label class="field-label" for="adj-batch">Batch *</label>
+        <select id="adj-batch" name="batch_id" class="select" required>
+          <option value="">Select a batch...</option>
+          {% for b in batches %}
+            <option value="{{ b.id }}" {% if form_data.batch_id | string == b.id | string %}selected{% endif %}>
+              {{ b.medicine_name }} &middot; {{ b.batch_no }} (Qty: {{ b.quantity }}, Exp: {{ b.expiry_date.isoformat() }})
+            </option>
+          {% endfor %}
+        </select>
+      </div>
+
+      <div class="form-field">
+        <label class="field-label" for="adj-mode">Operation *</label>
+        <select id="adj-mode" name="mode" class="select" required>
+          <option value="in" {% if form_data.mode == 'in' %}selected{% endif %}>Receive Stock (+ units)</option>
+          <option value="adjust_delta" {% if form_data.mode == 'adjust_delta' %}selected{% endif %}>Adjust by Signed Delta (+/-)</option>
+          <option value="adjust_count" {% if form_data.mode == 'adjust_count' %}selected{% endif %}>Set Physical Count (= units)</option>
+        </select>
+      </div>
+
+      <div class="form-field">
+        <label class="field-label" for="adj-qty">Quantity / Delta *</label>
+        <input id="adj-qty" name="quantity_value" type="number" class="input" value="{{ form_data.quantity_value }}" required>
+        <span class="form-help">Positive for Receive/Count; +/- integer for Signed Delta.</span>
+      </div>
+
+      <div class="form-field is-full">
+        <label class="field-label" for="adj-reason">Reason *</label>
+        <input id="adj-reason" name="reason" type="text" class="input" maxlength="255" value="{{ form_data.reason }}" placeholder="e.g. Cycle count, Supplier restock, Damaged units" required>
+      </div>
+
+      <div class="form-field is-full">
+        <label class="field-label" for="adj-ref">Reference</label>
+        <input id="adj-ref" name="reference" type="text" class="input" maxlength="100" value="{{ form_data.reference }}" placeholder="e.g. PO-2026-08 or COUNT-Q4">
+      </div>
+    </div>
+  </div>
+
+  <div class="drawer-footer">
+    <button type="button" class="btn btn-secondary" data-drawer-close>Cancel</button>
+    <button type="submit" class="btn btn-primary">Record Movement</button>
+  </div>
+</form>

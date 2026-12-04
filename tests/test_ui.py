@@ -385,3 +385,278 @@ def test_design_constraints_no_cdn_no_ai_wording_no_purple() -> None:
         content = file_path.read_text(encoding="utf-8").lower()
         for bad in forbidden_substrings:
             assert bad not in content, f"Found forbidden token '{bad}' in {file_path}"
+
+
+def test_alerts_page_filters_and_expired_write_off(
+    admin_client: TestClient, db_session: Session, admin_user: User
+) -> None:
+    """Alerts page shows low-stock & expiry tables, filters via HTMX, and writes off expired batches."""
+    supplier, _med, _batch = _seed_ui_sample_data(db_session, admin_user)
+    expired_med = Medicine(
+        name="Salbutamol",
+        form="Inhaler",
+        strength="100mcg",
+        sku="UI-SLB-100",
+        supplier_id=supplier.id,
+        reorder_level=10,
+        is_active=True,
+    )
+    db_session.add(expired_med)
+    db_session.flush()
+    expired_batch = Batch(
+        medicine_id=expired_med.id,
+        supplier_id=supplier.id,
+        batch_no="SLB-EXP-01",
+        mfg_date=date.today() - timedelta(days=400),
+        expiry_date=date.today() - timedelta(days=5),
+        unit_price=Decimal("15.00"),
+        quantity=6,
+    )
+    db_session.add(expired_batch)
+    db_session.commit()
+
+    page = admin_client.get("/alerts")
+    assert page.status_code == 200
+    assert "Stock &amp; Expiry Alerts" in page.text
+    assert "Metformin" in page.text
+    assert "SLB-EXP-01" in page.text
+
+    # HTMX bucket filter
+    filtered = admin_client.get(
+        "/alerts?bucket=expired&q=SLB",
+        headers={"HX-Request": "true"},
+    )
+    assert filtered.status_code == 200
+    assert "<html" not in filtered.text.lower()
+    assert "SLB-EXP-01" in filtered.text
+    assert "MET-001" not in filtered.text
+
+    # Write off expired batch to 0 via ledger adjustment
+    writeoff = admin_client.post(
+        f"/alerts/batches/{expired_batch.id}/write-off",
+        headers={"HX-Current-URL": "http://testserver/alerts?bucket=expired"},
+    )
+    assert writeoff.status_code == 200
+    assert "Wrote off 6 expired units" in writeoff.headers["hx-trigger"]
+    db_session.refresh(expired_batch)
+    assert expired_batch.quantity == 0
+
+
+def test_movements_page_dispense_and_adjust_drawers(
+    admin_client: TestClient, db_session: Session, admin_user: User
+) -> None:
+    """Movements page supports filtering, FEFO dispense drawer, and batch adjust/receive drawer."""
+    _supplier, med, batch = _seed_ui_sample_data(db_session, admin_user)
+
+    full = admin_client.get("/movements")
+    assert full.status_code == 200
+    assert "Stock Movements Ledger" in full.text
+    assert "AMX-001" in full.text
+
+    # Invalid date range shows friendly banner
+    bad_dates = admin_client.get("/movements?date_from=2026-12-10&date_to=2026-12-01")
+    assert bad_dates.status_code == 200
+    assert "cannot be after" in bad_dates.text
+
+    # Open Dispense (FEFO) drawer and dispense 5 units of Amoxicillin
+    disp_drawer = admin_client.get("/movements/dispense")
+    assert disp_drawer.status_code == 200
+    assert "Dispense Stock (FEFO)" in disp_drawer.text
+
+    disp_resp = admin_client.post(
+        "/movements/dispense",
+        data={
+            "medicine_id": str(med.id),
+            "quantity": "5",
+            "reason": "Outpatient Rx",
+            "reference": "RX-1001",
+        },
+    )
+    assert disp_resp.status_code == 200
+    assert 'hx-swap-oob="innerHTML"' in disp_resp.text
+    assert "RX-1001" in disp_resp.text
+    assert "closeDrawer" in disp_resp.headers["hx-trigger"]
+
+    # Open Adjust / Receive drawer and receive +15 units on AMX-001
+    adj_drawer = admin_client.get("/movements/adjust")
+    assert adj_drawer.status_code == 200
+    assert "Adjust or Receive Batch Stock" in adj_drawer.text
+
+    adj_resp = admin_client.post(
+        "/movements/adjust",
+        data={
+            "batch_id": str(batch.id),
+            "mode": "in",
+            "quantity_value": "15",
+            "reason": "Restock delivery",
+            "reference": "PO-99",
+        },
+    )
+    assert adj_resp.status_code == 200
+    assert "PO-99" in adj_resp.text
+    db_session.refresh(batch)
+    assert batch.quantity == 50  # 40 - 5 + 15
+
+    # HTMX filter for movement_type=out
+    out_only = admin_client.get(
+        "/movements?movement_type=out",
+        headers={"HX-Request": "true"},
+    )
+    assert out_only.status_code == 200
+    assert "Outpatient Rx" in out_only.text
+    assert "Restock delivery" not in out_only.text
+
+
+def test_suppliers_page_crud_drawers(
+    admin_client: TestClient,
+    db_session: Session,
+    admin_user: User,
+) -> None:
+    """Suppliers page renders list, creates/edits via drawers, and handles deletes/deactivation."""
+    supplier, _med, _batch = _seed_ui_sample_data(db_session, admin_user)
+
+    page = admin_client.get("/suppliers")
+    assert page.status_code == 200
+    assert "Suppliers &amp; Distributors" in page.text
+    assert "MedLine Pharma" in page.text
+
+    # Open Add Supplier drawer & create
+    new_drawer = admin_client.get("/suppliers/new")
+    assert new_drawer.status_code == 200
+    assert "Add Supplier" in new_drawer.text
+
+    create_resp = admin_client.post(
+        "/suppliers",
+        data={
+            "name": "Apex Distributors",
+            "contact_name": "K. Verma",
+            "phone": "+1-555-0222",
+            "email": "sales@apex.example",
+            "address": "42 Supply Ave",
+            "notes": "",
+        },
+    )
+    assert create_resp.status_code == 200
+    assert "Apex Distributors" in create_resp.text
+    assert "closeDrawer" in create_resp.headers["hx-trigger"]
+
+    apex = db_session.query(Supplier).filter_by(name="Apex Distributors").one()
+
+    # Edit supplier
+    edit_drawer = admin_client.get(f"/suppliers/{apex.id}/edit")
+    assert edit_drawer.status_code == 200
+    edit_resp = admin_client.post(
+        f"/suppliers/{apex.id}/edit",
+        data={
+            "name": "Apex Healthcare Distributors",
+            "contact_name": "K. Verma",
+            "phone": "+1-555-0299",
+            "email": "sales@apex.example",
+            "address": "42 Supply Ave",
+            "notes": "Updated",
+            "is_active": "true",
+        },
+    )
+    assert edit_resp.status_code == 200
+    assert "Apex Healthcare Distributors" in edit_resp.text
+
+    # Admin deletes unlinked supplier & soft-deactivates linked supplier
+    del_resp = admin_client.post(f"/suppliers/{apex.id}/delete")
+    assert del_resp.status_code == 200
+    assert "Apex Healthcare Distributors" not in del_resp.text
+
+    deact_resp = admin_client.post(f"/suppliers/{supplier.id}/delete?soft=true")
+    assert deact_resp.status_code == 200
+    assert "MedLine Pharma" not in deact_resp.text
+
+
+def test_pharmacist_settings_and_supplier_delete_rbac(
+    pharmacist_client: TestClient,
+    db_session: Session,
+    pharmacist_user: User,
+) -> None:
+    """Pharmacists receive 403 on supplier delete and admin-only settings routes."""
+    supplier, _med, _batch = _seed_ui_sample_data(db_session, pharmacist_user)
+
+    assert pharmacist_client.post(f"/suppliers/{supplier.id}/delete").status_code == 403
+
+    pharm_settings = pharmacist_client.get("/settings")
+    assert pharm_settings.status_code == 200
+    assert "Administrator tools hidden." in pharm_settings.text
+    assert pharmacist_client.get("/settings/users/new").status_code == 403
+    assert (
+        pharmacist_client.post(
+            "/settings/migrate-legacy",
+            files={"file": ("inv.db", b"sqlite", "application/octet-stream")},
+        ).status_code
+        == 403
+    )
+
+
+def test_settings_csv_import_user_admin_and_legacy_migration(
+    admin_client: TestClient,
+    db_session: Session,
+    tmp_path: Path,
+) -> None:
+    """Settings page supports CSV import, user management drawers, and legacy migration for admins."""
+    import sqlite3
+
+    admin_settings = admin_client.get("/settings")
+    assert admin_settings.status_code == 200
+    assert "User Accounts" in admin_settings.text
+    assert "Legacy inventory.db Migration" in admin_settings.text
+
+    # Create a new user via Settings drawer
+    user_drawer = admin_client.get("/settings/users/new")
+    assert user_drawer.status_code == 200
+    create_user = admin_client.post(
+        "/settings/users",
+        data={
+            "username": "night_pharm",
+            "full_name": "Night Shift Pharmacist",
+            "role": "pharmacist",
+            "password": "TempUserPass!123",
+            "must_reset_password": "true",
+        },
+    )
+    assert create_user.status_code == 200
+    assert "@night_pharm" in create_user.text
+    assert "closeDrawer" in create_user.headers["hx-trigger"]
+
+    # CSV import via Settings
+    csv_payload = (
+        "name,form,strength,sku,supplier,reorder_level,batch_no,mfg_date,expiry_date,unit_price,quantity\n"
+        f"Azithromycin,Tablet,500mg,UI-AZM-500,MedLine Pharma,15,AZM-UI-1,2026-01-01,{(date.today() + timedelta(days=365)).isoformat()},9.50,30\n"
+    ).encode("utf-8")
+    csv_resp = admin_client.post(
+        "/settings/import-csv",
+        data={"on_duplicate_batch": "skip", "dry_run": "false"},
+        files={"file": ("import.csv", csv_payload, "text/csv")},
+    )
+    assert csv_resp.status_code == 200
+    assert "CSV Import Complete" in csv_resp.text
+    assert "Batches created: 1" in csv_resp.text
+
+    # Legacy DB migration via Settings
+    legacy_path = tmp_path / "legacy.db"
+    conn = sqlite3.connect(legacy_path)
+    conn.execute("CREATE TABLE USERS (ID INTEGER PRIMARY KEY, USERNAME TEXT UNIQUE, PASSWORD TEXT)")
+    conn.execute(
+        "CREATE TABLE MEDICINES (ID INTEGER PRIMARY KEY, NAME TEXT, BATCH_NO TEXT, FORM TEXT, MANUFACTURED_DATE TEXT, EXPIRY_DATE TEXT, PRICE REAL, QUANTITY INTEGER)"
+    )
+    conn.execute("INSERT INTO USERS (USERNAME, PASSWORD) VALUES ('old_staff', 'pass123')")
+    conn.execute(
+        "INSERT INTO MEDICINES (NAME, BATCH_NO, FORM, MANUFACTURED_DATE, EXPIRY_DATE, PRICE, QUANTITY) VALUES ('Cetirizine', 'CTZ-99', 'Tablet', '01-02-2026', '01-02-2028', 2.5, 45)"
+    )
+    conn.commit()
+    conn.close()
+
+    mig_resp = admin_client.post(
+        "/settings/migrate-legacy",
+        data={"dry_run": "false"},
+        files={"file": ("legacy.db", legacy_path.read_bytes(), "application/octet-stream")},
+    )
+    assert mig_resp.status_code == 200
+    assert "Legacy Migration Complete" in mig_resp.text
+    assert "Users migrated: 1" in mig_resp.text
+

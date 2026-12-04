@@ -1,0 +1,65 @@
+{% if oob_swap %}<div id="settings-users-region" hx-swap-oob="innerHTML">{% endif %}
+{% if users %}
+  <div class="table-scroll">
+    <table class="data-table">
+      <thead>
+        <tr>
+          <th>Username</th>
+          <th>Full Name</th>
+          <th>Role</th>
+          <th>Status</th>
+          <th>Password</th>
+          <th>Created</th>
+          <th style="text-align:right;">Action</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for u in users %}
+          <tr>
+            <td><code>@{{ u.username }}</code></td>
+            <td class="cell-primary">{{ u.full_name or "—" }}</td>
+            <td>
+              {% if u.role == "admin" %}
+                <span class="badge badge-accent">Admin</span>
+              {% else %}
+                <span class="badge badge-neutral">Pharmacist</span>
+              {% endif %}
+            </td>
+            <td>
+              {% if u.is_active %}
+                <span class="badge badge-success">Active</span>
+              {% else %}
+                <span class="badge badge-danger">Inactive</span>
+              {% endif %}
+            </td>
+            <td>
+              {% if u.must_reset_password %}
+                <span class="badge badge-warning">Reset required</span>
+              {% else %}
+                <span class="cell-secondary">OK</span>
+              {% endif %}
+            </td>
+            <td class="cell-secondary tabular-nums">{{ u.created_at.strftime("%Y-%m-%d") }}</td>
+            <td style="text-align:right;">
+              <button
+                type="button"
+                class="btn btn-sm btn-secondary"
+                hx-get="/settings/users/{{ u.id }}/edit"
+                hx-target="#drawer-content"
+                hx-swap="innerHTML"
+              >
+                Edit
+              </button>
+            </td>
+          </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+{% else %}
+  <div class="empty-state">
+    <h3 class="empty-title">No users found</h3>
+    <p class="empty-text">Add an administrator or pharmacist account to manage access.</p>
+  </div>
+{% endif %}
+{% if oob_swap %}</div>{% endif %}

@@ -1,0 +1,62 @@
+<div class="drawer-header">
+  <h2 id="drawer-title" class="drawer-title">Dispense Stock (FEFO)</h2>
+  <button type="button" class="icon-btn" data-drawer-close aria-label="Close drawer">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+      <line x1="18" y1="6" x2="6" y2="18"/>
+      <line x1="6" y1="6" x2="18" y2="18"/>
+    </svg>
+  </button>
+</div>
+
+<form
+  hx-post="/movements/dispense"
+  hx-target="#drawer-content"
+  hx-swap="innerHTML"
+  style="display:flex;flex-direction:column;flex:1;min-height:0;"
+>
+  <div class="drawer-body">
+    {% if error %}
+      <div class="banner banner-danger" role="alert">
+        <span>{{ error }}</span>
+      </div>
+    {% endif %}
+
+    <p class="card-subtitle" style="margin-bottom:16px;">
+      Stock is automatically allocated from non-expired batches in earliest-expiry-first (FEFO) order.
+    </p>
+
+    <div class="form-grid">
+      <div class="form-field is-full">
+        <label class="field-label" for="disp-medicine">Medicine *</label>
+        <select id="disp-medicine" name="medicine_id" class="select" required>
+          <option value="">Select active medicine...</option>
+          {% for med in medicines %}
+            <option value="{{ med.id }}" {% if form_data.medicine_id | string == med.id | string %}selected{% endif %}>
+              {{ med.name }} ({{ med.form }}{% if med.strength %} {{ med.strength }}{% endif %}) &mdash; {{ med.total_quantity }} on hand
+            </option>
+          {% endfor %}
+        </select>
+      </div>
+
+      <div class="form-field">
+        <label class="field-label" for="disp-qty">Quantity to Dispense *</label>
+        <input id="disp-qty" name="quantity" type="number" min="1" class="input" value="{{ form_data.quantity }}" required>
+      </div>
+
+      <div class="form-field">
+        <label class="field-label" for="disp-ref">Prescription / Order Ref</label>
+        <input id="disp-ref" name="reference" type="text" class="input" maxlength="100" value="{{ form_data.reference }}" placeholder="e.g. RX-2026-104">
+      </div>
+
+      <div class="form-field is-full">
+        <label class="field-label" for="disp-reason">Reason *</label>
+        <input id="disp-reason" name="reason" type="text" class="input" maxlength="255" value="{{ form_data.reason }}" required>
+      </div>
+    </div>
+  </div>
+
+  <div class="drawer-footer">
+    <button type="button" class="btn btn-secondary" data-drawer-close>Cancel</button>
+    <button type="submit" class="btn btn-primary">Dispense Stock</button>
+  </div>
+</form>
