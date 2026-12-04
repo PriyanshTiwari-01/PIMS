@@ -1,0 +1,97 @@
+"""Scaffold tests verifying config, SQLite PRAGMAs, and /health endpoint."""
+
+from sqlalchemy import Engine, text
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session, sessionmaker
+
+from app import database
+from app.config import Settings, get_settings
+from app.main import create_app
+
+
+def test_settings_defaults() -> None:
+    """Default settings reflect SQLite database and v2.0.0 metadata."""
+    s = Settings()
+    assert s.app_name == "PIMS"
+    assert s.app_version == "2.0.0"
+    assert s.database_url.startswith("sqlite:///")
+    assert s.default_reorder_level == 10
+    assert get_settings().app_name == "PIMS"
+
+
+def test_sqlite_pragmas_enabled(db_session: Session) -> None:
+    """SQLite connections must enable WAL journal mode and foreign_keys."""
+    journal_mode = db_session.execute(text("PRAGMA journal_mode")).scalar_one()
+    foreign_keys = db_session.execute(text("PRAGMA foreign_keys")).scalar_one()
+    busy_timeout = db_session.execute(text("PRAGMA busy_timeout")).scalar_one()
+
+    assert str(journal_mode).lower() == "wal"
+    assert foreign_keys == 1
+    assert busy_timeout == 5000
+
+
+def test_foreign_key_enforcement(db_engine: Engine) -> None:
+    """SQLite must reject invalid foreign key references when foreign_keys=ON."""
+    with db_engine.begin() as conn:
+        conn.execute(text("CREATE TABLE parent_test (id INTEGER PRIMARY KEY)"))
+        conn.execute(
+            text(
+                "CREATE TABLE child_test ("
+                "id INTEGER PRIMARY KEY, "
+                "parent_id INTEGER NOT NULL REFERENCES parent_test(id)"
+                ")"
+            )
+        )
+
+    try:
+        with db_engine.begin() as conn:
+            conn.execute(text("INSERT INTO child_test (id, parent_id) VALUES (1, 999)"))
+        raised = False
+    except IntegrityError:
+        raised = True
+
+    assert raised is True
+
+
+def test_health_endpoint_returns_ok_and_wal(client) -> None:
+    """GET /health returns 200 with ok status, WAL mode, and foreign_keys enabled."""
+    resp = client.get("/health")
+    assert resp.status_code == 200
+    payload = resp.json()
+    assert payload == {
+        "status": "ok",
+        "app": "PIMS",
+        "version": "2.0.0",
+        "database": "ok",
+        "journal_mode": "wal",
+        "foreign_keys": True,
+    }
+
+
+def test_create_app_with_custom_db_without_override(tmp_db_url: str) -> None:
+    """create_app(database_url=...) serves /health directly without dependency overrides."""
+    from fastapi.testclient import TestClient
+
+    app = create_app(database_url=tmp_db_url)
+    with TestClient(app) as c:
+        resp = c.get("/health")
+        assert resp.status_code == 200
+        assert resp.json()["journal_mode"] == "wal"
+    app.state.engine.dispose()
+
+
+def test_get_db_generator_closes_session(db_engine: Engine, monkeypatch) -> None:
+    """get_db yields an active SQLAlchemy Session and closes it on teardown."""
+    testing_session_local = sessionmaker(
+        bind=db_engine,
+        autocommit=False,
+        autoflush=False,
+        expire_on_commit=False,
+    )
+    monkeypatch.setattr(database, "SessionLocal", testing_session_local)
+
+    gen = database.get_db()
+    session = next(gen)
+    assert isinstance(session, Session)
+    assert session.execute(text("SELECT 1")).scalar_one() == 1
+    gen.close()

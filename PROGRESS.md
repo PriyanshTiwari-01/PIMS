@@ -1,7 +1,7 @@
 # PIMS Modernization Progress
 
 - [x] **Phase 1**: `chore: .gitignore, remove __pycache__ and committed .db files, move old app to /legacy, add PROGRESS.md`
-- [ ] **Phase 2**: `chore: project scaffold (FastAPI app, config, SQLite engine with WAL, requirements.txt, pytest setup)`
+- [x] **Phase 2**: `chore: project scaffold (FastAPI app, config, SQLite engine with WAL, requirements.txt, pytest setup)`
 - [ ] **Phase 3**: `feat(db): SQLAlchemy models + first Alembic migration + seed script`
 - [ ] **Phase 4**: `feat(auth): hashed passwords, session login/logout, roles, login rate limit`
 - [ ] **Phase 5**: `feat(medicines): service layer + CRUD, search, sort, pagination + tests`
