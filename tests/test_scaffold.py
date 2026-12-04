@@ -95,3 +95,38 @@ def test_get_db_generator_closes_session(db_engine: Engine, monkeypatch) -> None
     assert isinstance(session, Session)
     assert session.execute(text("SELECT 1")).scalar_one() == 1
     gen.close()
+
+
+def test_in_memory_sqlite_engine_and_dependency_fallbacks(monkeypatch) -> None:
+    """In-memory SQLite uses StaticPool and dependency helpers handle missing state."""
+    from types import SimpleNamespace
+
+    from fastapi import FastAPI
+
+    from app import seed
+    from app.core.security import LoginRateLimiter
+    from app.dependencies import get_client_ip, get_rate_limiter
+
+    mem_engine = database.create_db_engine("sqlite:///:memory:")
+    try:
+        with mem_engine.connect() as conn:
+            assert conn.execute(text("SELECT 1")).scalar_one() == 1
+    finally:
+        mem_engine.dispose()
+
+    fake_app = FastAPI()
+    fake_request = SimpleNamespace(app=fake_app, client=None)
+    assert get_client_ip(fake_request) == "unknown"  # type: ignore[arg-type]
+    limiter = get_rate_limiter(fake_request)  # type: ignore[arg-type]
+    assert isinstance(limiter, LoginRateLimiter)
+    assert fake_app.state.rate_limiter is limiter
+
+    # Test seed.main() CLI entrypoint against an isolated in-memory engine
+    eng = database.create_db_engine("sqlite:///:memory:")
+    database.Base.metadata.create_all(bind=eng)
+    session_factory = sessionmaker(
+        bind=eng, autocommit=False, autoflush=False, expire_on_commit=False
+    )
+    monkeypatch.setattr(seed, "SessionLocal", session_factory)
+    seed.main()
+    eng.dispose()

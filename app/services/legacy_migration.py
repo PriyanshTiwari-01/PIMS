@@ -73,7 +73,10 @@ def migrate_legacy_db(
         raise ValidationDomainError(f"Unable to open legacy SQLite database: {exc}") from exc
 
     try:
-        tables = _get_table_names(conn)
+        try:
+            tables = _get_table_names(conn)
+        except sqlite3.Error as exc:
+            raise ValidationDomainError(f"Unable to open legacy SQLite database: {exc}") from exc
         if "USERS" not in tables and "MEDICINES" not in tables:
             raise ValidationDomainError(
                 "Legacy database does not contain USERS or MEDICINES tables."
@@ -196,11 +199,13 @@ def migrate_legacy_db(
                         mfg_date = None
 
                     try:
-                        price_val = (
-                            Decimal(str(row["PRICE"])).quantize(Decimal("0.01"))
-                            if row["PRICE"] is not None
-                            else Decimal("0.00")
-                        )
+                        if row["PRICE"] is not None:
+                            parsed_price = Decimal(str(row["PRICE"]))
+                            if not parsed_price.is_finite():
+                                raise ValueError("Non-finite price")
+                            price_val = parsed_price.quantize(Decimal("0.01"))
+                        else:
+                            price_val = Decimal("0.00")
                     except (InvalidOperation, ValueError):
                         errors.append(
                             LegacyMigrationIssue(
@@ -340,6 +345,10 @@ def migrate_legacy_db(
             )
             db.commit()
             return report
+        except sqlite3.Error as exc:
+            if savepoint.is_active:
+                savepoint.rollback()
+            raise ValidationDomainError(f"Failed to read legacy SQLite schema: {exc}") from exc
         except Exception:
             if savepoint.is_active:
                 savepoint.rollback()

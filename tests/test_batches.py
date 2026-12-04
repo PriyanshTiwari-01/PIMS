@@ -275,3 +275,177 @@ def test_batch_fefo_listing_expiry_filters_and_delete_protection(
     assert client.delete(f"/api/batches/{ids_by_lot['LOT-30']}").status_code == 409
     assert client.delete(f"/api/batches/{ids_by_lot['LOT-90']}").status_code == 204
     assert client.get(f"/api/batches/{ids_by_lot['LOT-90']}").status_code == 404
+
+
+def test_batch_edge_cases_and_service_validation(
+    admin_client, db_session: Session, admin_user: User
+) -> None:
+    """Cover batch search/sort, schema validation, null guards, and zero-stock history delete protection."""
+    from app.core.exceptions import NotFoundError, ValidationDomainError
+    from app.services import batch_service
+
+    med, supplier = _create_med_and_supplier(db_session)
+    ref = date(2026, 12, 5)
+
+    # Create batch with explicit supplier_id=None (overrides medicine's default supplier)
+    create_resp = admin_client.post(
+        "/api/batches",
+        json={
+            "medicine_id": med.id,
+            "supplier_id": None,
+            "batch_no": "  CEF-EDGE-1  ",
+            "mfg_date": "2026-01-01",
+            "expiry_date": "2028-01-01",
+            "unit_price": "15.25",
+            "initial_quantity": 5,
+            "reference": "   ",
+        },
+    )
+    assert create_resp.status_code == 201
+    b1 = create_resp.json()
+    assert b1["batch_no"] == "CEF-EDGE-1"
+    assert b1["supplier_id"] is None
+
+    # Create second batch for duplicate-rename & sort coverage
+    b2_resp = admin_client.post(
+        "/api/batches",
+        json={
+            "medicine_id": med.id,
+            "batch_no": "CEF-EDGE-2",
+            "expiry_date": "2029-01-01",
+            "unit_price": "20.00",
+            "initial_quantity": 0,
+        },
+    )
+    assert b2_resp.status_code == 201
+    b2_id = b2_resp.json()["id"]
+
+    # Schema validation errors (422): blank batch_no/reason, invalid date types
+    assert (
+        admin_client.post(
+            "/api/batches",
+            json={
+                "medicine_id": med.id,
+                "batch_no": "   ",
+                "expiry_date": "2028-01-01",
+            },
+        ).status_code
+        == 422
+    )
+    assert (
+        admin_client.post(
+            "/api/batches",
+            json={
+                "medicine_id": med.id,
+                "batch_no": "CEF-BAD-REASON",
+                "expiry_date": "2028-01-01",
+                "reason": "   ",
+            },
+        ).status_code
+        == 422
+    )
+    assert (
+        admin_client.post(
+            "/api/batches",
+            json={
+                "medicine_id": med.id,
+                "batch_no": "CEF-BAD-TYPE",
+                "mfg_date": 20260101,
+                "expiry_date": 20280101,
+            },
+        ).status_code
+        == 422
+    )
+
+    # NotFound on nonexistent medicine/supplier/batch
+    assert (
+        admin_client.post(
+            "/api/batches",
+            json={
+                "medicine_id": 99999,
+                "batch_no": "NO-MED",
+                "expiry_date": "2028-01-01",
+            },
+        ).status_code
+        == 404
+    )
+    assert (
+        admin_client.post(
+            "/api/batches",
+            json={
+                "medicine_id": med.id,
+                "supplier_id": 99999,
+                "batch_no": "NO-SUP",
+                "expiry_date": "2028-01-01",
+            },
+        ).status_code
+        == 404
+    )
+    assert admin_client.get("/api/medicines/99999/batches").status_code == 404
+    assert admin_client.patch("/api/batches/99999", json={"unit_price": "10.00"}).status_code == 404
+    assert admin_client.delete("/api/batches/99999").status_code == 404
+
+    # Search, supplier filter, and sorting on /api/batches
+    search_res = admin_client.get(
+        "/api/batches",
+        params={"q": "CEF-EDGE-1", "sort_by": "unit_price", "sort_dir": "desc"},
+    )
+    assert search_res.status_code == 200
+    assert [b["batch_no"] for b in search_res.json()["items"]] == ["CEF-EDGE-1"]
+
+    sup_res = admin_client.get("/api/batches", params={"supplier_id": supplier.id})
+    assert sup_res.status_code == 200
+    assert [b["batch_no"] for b in sup_res.json()["items"]] == ["CEF-EDGE-2"]
+
+    # Update edge cases: null guards, duplicate batch_no conflict, blank batch_no, clearing mfg_date, no-op
+    for null_payload in [{"batch_no": None}, {"expiry_date": None}, {"unit_price": None}]:
+        assert admin_client.patch(f"/api/batches/{b1['id']}", json=null_payload).status_code == 400
+
+    assert (
+        admin_client.patch(f"/api/batches/{b1['id']}", json={"batch_no": "CEF-EDGE-2"}).status_code
+        == 409
+    )
+    assert (
+        admin_client.patch(f"/api/batches/{b1['id']}", json={"batch_no": "   "}).status_code == 422
+    )
+    assert (
+        admin_client.patch(
+            f"/api/batches/{b1['id']}", json={"mfg_date": 20260101}
+        ).status_code
+        == 422
+    )
+    # Clear mfg_date via empty string, plus rename & reassign supplier
+    cleared = admin_client.patch(
+        f"/api/batches/{b1['id']}",
+        json={"mfg_date": "", "supplier_id": supplier.id, "batch_no": "  CEF-EDGE-1R  "},
+    )
+    assert cleared.status_code == 200
+    assert cleared.json()["mfg_date"] is None
+    assert cleared.json()["batch_no"] == "CEF-EDGE-1R"
+    assert cleared.json()["supplier_id"] == supplier.id
+
+    # No-op patch
+    assert admin_client.patch(f"/api/batches/{b2_id}", json={}).status_code == 200
+
+    # Reduce b1 quantity to 0 via adjust, then verify delete still blocked by movement history (409)
+    adj = admin_client.post(
+        f"/api/batches/{b1['id']}/adjust",
+        json={"new_quantity": 0, "reason": "Empty out"},
+    )
+    assert adj.status_code == 201
+    assert admin_client.delete(f"/api/batches/{b1['id']}").status_code == 409
+
+    # Service-level validation checks
+    for kwargs in [
+        {"page": 0},
+        {"page_size": 0},
+        {"page_size": 101},
+        {"sort_dir": "bad"},
+        {"expiry_status": "bogus"},
+        {"sort_by": "invalid"},
+    ]:
+        with pytest.raises(ValidationDomainError):
+            batch_service.list_batches(db_session, reference_date=ref, **kwargs)  # type: ignore[arg-type]
+
+    with pytest.raises(NotFoundError):
+        batch_service.list_medicine_batches(db_session, medicine_id=99999)

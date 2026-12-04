@@ -297,3 +297,77 @@ def test_medicine_delete_protects_stock_and_history(
     assert soft_resp.status_code == 204
     fetched = admin_client.get(f"/api/medicines/{amox_id}").json()
     assert fetched["is_active"] is False
+
+    # Idempotent soft-delete on already inactive medicine returns 204
+    assert admin_client.delete(f"/api/medicines/{amox_id}", params={"soft": True}).status_code == 204
+    assert admin_client.delete("/api/medicines/99999").status_code == 404
+
+
+def test_medicine_validation_and_sort_edge_cases(
+    admin_client, db_session: Session, admin_user: User
+) -> None:
+    """Cover service validation, null guards on update, blank fields, and all sort fields."""
+    import pytest
+
+    from app.core.exceptions import ValidationDomainError
+    from app.services import medicine_service
+
+    _seed_catalog(db_session, admin_user)
+
+    # Service-level pagination and sort validation
+    for kwargs in [
+        {"page": 0},
+        {"page_size": 0},
+        {"page_size": 101},
+        {"sort_dir": "sideways"},
+        {"sort_by": "unknown_col"},
+    ]:
+        with pytest.raises(ValidationDomainError):
+            medicine_service.list_medicines(db_session, **kwargs)  # type: ignore[arg-type]
+
+    # active_only=None returns both active and inactive (4 total)
+    all_res = medicine_service.list_medicines(db_session, active_only=None)
+    assert all_res.total == 4
+
+    # All sort options work cleanly
+    for sort_by in ("form", "reorder_level", "created_at", "updated_at", "earliest_expiry"):
+        resp = admin_client.get(
+            "/api/medicines", params={"sort_by": sort_by, "sort_dir": "desc"}
+        )
+        assert resp.status_code == 200
+
+    # Blank required strings rejected on create & update (422)
+    assert (
+        admin_client.post(
+            "/api/medicines", json={"name": "   ", "form": "Tablet"}
+        ).status_code
+        == 422
+    )
+    first_id = all_res.items[0].id
+    assert (
+        admin_client.patch(
+            f"/api/medicines/{first_id}", json={"name": "   "}
+        ).status_code
+        == 422
+    )
+    assert (
+        admin_client.patch(
+            f"/api/medicines/{first_id}", json={"form": "   "}
+        ).status_code
+        == 422
+    )
+
+    # Updating nonexistent medicine -> 404; setting non-nullable fields to null -> 400
+    assert (
+        admin_client.patch("/api/medicines/99999", json={"name": "Missing"}).status_code
+        == 404
+    )
+    for field in ("name", "form", "reorder_level", "is_active"):
+        null_resp = admin_client.patch(
+            f"/api/medicines/{first_id}", json={field: None}
+        )
+        assert null_resp.status_code == 400
+
+    # No-op update returns 200 without errors
+    noop = admin_client.patch(f"/api/medicines/{first_id}", json={})
+    assert noop.status_code == 200

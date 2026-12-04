@@ -339,3 +339,162 @@ def test_fefo_dispense_and_ledger_filtering(
     single = admin_client.get(f"/api/stock/movements/{single_id}")
     assert single.status_code == 200
     assert single.json()["id"] == single_id
+
+
+def test_stock_edge_cases_direct_batch_dispense_and_filters(
+    admin_client, db_session: Session, admin_user: User
+) -> None:
+    """Cover direct batch dispense, allow_expired, date bounds, 404s, and schema/service errors."""
+    from datetime import datetime, timezone
+
+    import pytest
+
+    from app.core.exceptions import ValidationDomainError
+    from app.services import stock_service
+
+    med, expired_batch, soon_batch, _ = _setup_stock_fixtures(db_session, admin_user)
+    other_med = Medicine(name="Other Med", form="Tablet", reorder_level=5)
+    db_session.add(other_med)
+    db_session.commit()
+    ref = date(2026, 12, 5)
+
+    # Set deterministic timestamps on movements to exercise date_from / date_to filters
+    all_mvs = list(db_session.scalars(select(StockMovement)).all())
+    all_mvs[0].created_at = datetime(2026, 12, 1, 9, 0, tzinfo=timezone.utc)
+    all_mvs[1].created_at = datetime(2026, 12, 3, 12, 0, tzinfo=timezone.utc)
+    all_mvs[2].created_at = datetime(2026, 12, 5, 15, 0, tzinfo=timezone.utc)
+    db_session.commit()
+
+    # Date range + user_id + asc sorting
+    ranged = admin_client.get(
+        "/api/stock/movements",
+        params={
+            "user_id": admin_user.id,
+            "date_from": "2026-12-02",
+            "date_to": "2026-12-04",
+            "sort_dir": "asc",
+        },
+    )
+    assert ranged.status_code == 200
+    assert ranged.json()["total"] == 1
+    assert ranged.json()["items"][0]["batch_no"] == "AMX-SOON"
+
+    # 404s for missing movement, batch, medicine
+    assert admin_client.get("/api/stock/movements/99999").status_code == 404
+    assert admin_client.get("/api/batches/99999/movements").status_code == 404
+    assert admin_client.get("/api/medicines/99999/movements").status_code == 404
+    assert (
+        admin_client.post(
+            "/api/stock/movements",
+            json={
+                "batch_id": 99999,
+                "movement_type": "in",
+                "quantity_delta": 5,
+                "reason": "Restock",
+            },
+        ).status_code
+        == 404
+    )
+    assert (
+        admin_client.post(
+            "/api/batches/99999/adjust",
+            json={"quantity_delta": 1, "reason": "Fix"},
+        ).status_code
+        == 404
+    )
+
+    # Schema validation: blank reason, quantity_delta=0 on adjust, missing target on dispense
+    assert (
+        admin_client.post(
+            "/api/stock/movements",
+            json={
+                "batch_id": soon_batch.id,
+                "movement_type": "in",
+                "quantity_delta": 1,
+                "reason": "   ",
+            },
+        ).status_code
+        == 422
+    )
+    assert (
+        admin_client.post(
+            f"/api/batches/{soon_batch.id}/adjust",
+            json={"quantity_delta": 0, "reason": "No change"},
+        ).status_code
+        == 422
+    )
+    assert (
+        admin_client.post(
+            "/api/stock/dispense",
+            json={"quantity": 2, "reason": "Missing target"},
+        ).status_code
+        == 422
+    )
+
+    # Dispense by batch_id: 404, medicine mismatch 400, expired 409, allow_expired=True 201
+    assert (
+        admin_client.post(
+            "/api/stock/dispense",
+            json={"batch_id": 99999, "quantity": 1, "reason": "Missing"},
+        ).status_code
+        == 404
+    )
+    assert (
+        admin_client.post(
+            "/api/stock/dispense",
+            json={"medicine_id": 99999, "quantity": 1, "reason": "Missing med"},
+        ).status_code
+        == 404
+    )
+    assert (
+        admin_client.post(
+            "/api/stock/dispense",
+            json={
+                "medicine_id": other_med.id,
+                "batch_id": soon_batch.id,
+                "quantity": 1,
+                "reason": "Mismatch",
+            },
+        ).status_code
+        == 400
+    )
+    assert (
+        admin_client.post(
+            "/api/stock/dispense",
+            json={
+                "batch_id": expired_batch.id,
+                "quantity": 2,
+                "reason": "Expired blocked",
+                "reference_date": ref.isoformat(),
+            },
+        ).status_code
+        == 409
+    )
+    direct_disp = admin_client.post(
+        "/api/stock/dispense",
+        json={
+            "medicine_id": med.id,
+            "batch_id": expired_batch.id,
+            "quantity": 3,
+            "reason": "Quarantine disposal",
+            "reference": "   ",
+            "allow_expired": True,
+            "reference_date": ref.isoformat(),
+        },
+    )
+    assert direct_disp.status_code == 201
+    assert direct_disp.json()["total_dispensed"] == 3
+    assert direct_disp.json()["movements"][0]["reference"] is None
+    assert direct_disp.json()["movements"][0]["quantity_after"] == 7
+
+    # Service-level validation on list_movements
+    for kwargs in [
+        {"page": 0},
+        {"page_size": 0},
+        {"page_size": 101},
+        {"sort_dir": "sideways"},
+        {"movement_type": "transfer"},
+        {"date_from": date(2026, 12, 10), "date_to": date(2026, 12, 1)},
+    ]:
+        with pytest.raises(ValidationDomainError):
+            stock_service.list_movements(db_session, **kwargs)  # type: ignore[arg-type]

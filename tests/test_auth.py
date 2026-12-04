@@ -334,3 +334,86 @@ def test_role_based_access_and_user_management(
     )
     client.cookies.set(Settings().session_cookie_name, token)
     assert client.get("/api/auth/me").status_code == 401
+
+
+def test_auth_edge_cases_and_admin_user_updates(
+    client, db_session: Session, admin_user: User, monkeypatch
+) -> None:
+    """Cover invalid tokens, disabled rate limiter, unauthenticated logout, rehash, and user updates."""
+    from itsdangerous import URLSafeTimedSerializer
+
+    from app.services import auth_service
+
+    # Token missing integer 'uid' is rejected
+    serializer = URLSafeTimedSerializer(secret_key=Settings().secret_key, salt="pims.session.v1")
+    bad_payload_token = serializer.dumps({"role": "admin"})
+    assert verify_session_token(bad_payload_token, Settings().secret_key, 3600) is None
+
+    # Tampered cookie on /api/auth/me returns 401
+    client.cookies.set(Settings().session_cookie_name, "tampered-token-value")
+    assert client.get("/api/auth/me").status_code == 401
+    client.cookies.clear()
+
+    # Unauthenticated logout succeeds cleanly without writing audit log
+    unauth_logout = client.post("/api/auth/logout")
+    assert unauth_logout.status_code == 200
+    assert db_session.scalar(select(AuditLog)) is None
+
+    # Rate limiter with max_attempts <= 0 never limits
+    disabled_limiter = LoginRateLimiter(max_attempts=0, window_seconds=60)
+    assert disabled_limiter.is_limited("127.0.0.1:admin") == (False, 0)
+    assert disabled_limiter.record_failure("127.0.0.1:admin") == (False, 0)
+
+    # Blank username in login schema fails with 422
+    blank_login = client.post(
+        "/api/auth/login",
+        json={"username": "   ", "password": "AdminPass!123"},
+    )
+    assert blank_login.status_code == 422
+
+    # Trigger needs_rehash during login
+    monkeypatch.setattr(auth_service, "needs_rehash", lambda _h: True)
+    login_resp = client.post(
+        "/api/auth/login",
+        json={"username": admin_user.username, "password": "AdminPass!123"},
+    )
+    assert login_resp.status_code == 200
+
+    # Updating nonexistent user returns 404
+    assert (
+        client.patch(
+            "/api/users/99999",
+            json={"full_name": "Nobody"},
+        ).status_code
+        == 404
+    )
+
+    # Create a second admin, update fields, then demote the first admin safely
+    second_admin = client.post(
+        "/api/users",
+        json={
+            "username": "admin2",
+            "full_name": "Second Admin",
+            "password": "AdminTwo!123",
+            "role": "admin",
+            "must_reset_password": False,
+        },
+    )
+    assert second_admin.status_code == 201
+    second_id = second_admin.json()["id"]
+
+    updated = client.patch(
+        f"/api/users/{second_id}",
+        json={"full_name": "  Updated Admin  ", "must_reset_password": True},
+    )
+    assert updated.status_code == 200
+    assert updated.json()["full_name"] == "Updated Admin"
+    assert updated.json()["must_reset_password"] is True
+
+    # Now demoting admin_user is permitted because another active admin exists
+    demote_ok = client.patch(
+        f"/api/users/{admin_user.id}",
+        json={"role": "pharmacist"},
+    )
+    assert demote_ok.status_code == 200
+    assert demote_ok.json()["role"] == "pharmacist"

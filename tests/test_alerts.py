@@ -269,3 +269,76 @@ def test_dashboard_stats_kpis_breakdowns_and_trends(
     }
     assert stats["movement_trend"][-2]["in_qty"] == 110
     assert len(stats["recent_movements"]) == 3
+
+
+def test_alerts_and_dashboard_edge_cases(
+    pharmacist_client, db_session: Session, pharmacist_user: User
+) -> None:
+    """Cover alert search/bucket filters, adjust trend aggregation, and service validation."""
+    import pytest
+
+    from app.core.exceptions import ValidationDomainError
+    from app.services import alert_service
+
+    ref = date(2026, 12, 5)
+    seeded = _seed_alert_scenario(db_session, pharmacist_user, ref)
+
+    # Add an 'adjust' movement today and an older movement outside trend_days=3
+    med_ok = seeded["ok"]
+    batch_ok = med_ok.batches[0]
+    ref_dt = datetime(ref.year, ref.month, ref.day, 14, 0, tzinfo=timezone.utc)
+    db_session.add_all(
+        [
+            StockMovement(
+                medicine_id=med_ok.id,
+                batch_id=batch_ok.id,
+                user_id=pharmacist_user.id,
+                movement_type="adjust",
+                quantity_delta=-2,
+                quantity_after=18,
+                reason="Cycle count",
+                created_at=ref_dt,
+            ),
+            StockMovement(
+                medicine_id=med_ok.id,
+                batch_id=batch_ok.id,
+                user_id=pharmacist_user.id,
+                movement_type="in",
+                quantity_delta=5,
+                quantity_after=20,
+                reason="Old movement",
+                created_at=ref_dt - timedelta(days=20),
+            ),
+        ]
+    )
+    db_session.commit()
+
+    # Combined q + bucket filter on /api/alerts
+    filtered = pharmacist_client.get(
+        "/api/alerts",
+        params={"reference_date": ref.isoformat(), "bucket": "expiring_soon", "q": "PCM"},
+    )
+    assert filtered.status_code == 200
+    assert [e["batch_no"] for e in filtered.json()["expiry"]] == ["PCM-90"]
+    assert filtered.json()["low_stock"] == []
+    # Summary still reflects overall counts
+    assert filtered.json()["summary"]["total_alerts"] == 5
+
+    # Dashboard stats with trend_days=3 captures adjust_net and ignores 20-day-old movement
+    stats = pharmacist_client.get(
+        "/api/dashboard/stats",
+        params={"reference_date": ref.isoformat(), "trend_days": 3},
+    )
+    assert stats.status_code == 200
+    assert stats.json()["movement_trend"][-1]["adjust_net"] == -2
+    assert stats.json()["movements_period"] == 4
+
+    # Service-level validation errors
+    with pytest.raises(ValidationDomainError):
+        alert_service.get_expiry_alerts(db_session, reference_date=ref, bucket="ok")
+    with pytest.raises(ValidationDomainError):
+        alert_service.get_expiry_alerts(db_session, reference_date=ref, bucket="invalid")
+    with pytest.raises(ValidationDomainError):
+        alert_service.get_dashboard_stats(db_session, reference_date=ref, trend_days=0)
+    with pytest.raises(ValidationDomainError):
+        alert_service.get_dashboard_stats(db_session, reference_date=ref, trend_days=91)

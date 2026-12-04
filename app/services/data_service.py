@@ -280,9 +280,17 @@ def import_inventory_csv(
                     raise ValueError("'form' exceeds 60 characters.")
 
                 generic_name = row.get("generic_name") or None
+                if generic_name and len(generic_name) > 160:
+                    raise ValueError("'generic_name' exceeds 160 characters.")
                 strength = row.get("strength") or None
+                if strength and len(strength) > 60:
+                    raise ValueError("'strength' exceeds 60 characters.")
                 sku = row.get("sku") or None
+                if sku and len(sku) > 64:
+                    raise ValueError("'sku' exceeds 64 characters.")
                 supplier_name = row.get("supplier") or None
+                if supplier_name and len(supplier_name) > 160:
+                    raise ValueError("'supplier' exceeds 160 characters.")
 
                 reorder_raw = row.get("reorder_level", "")
                 reorder_level = int(reorder_raw) if reorder_raw else 10
@@ -292,23 +300,19 @@ def import_inventory_csv(
                 is_active = _parse_bool(row.get("is_active", ""), default=True)
 
                 batch_no = row.get("batch_no") or ""
+                if len(batch_no) > 80:
+                    raise ValueError("'batch_no' exceeds 80 characters.")
                 mfg_raw = row.get("mfg_date") or ""
                 exp_raw = row.get("expiry_date") or ""
                 price_raw = row.get("unit_price") or ""
                 qty_raw = row.get("quantity") or ""
 
-                has_batch_info = bool(batch_no or exp_raw)
-                if has_batch_info and not (batch_no and exp_raw):
-                    raise ValueError("Both 'batch_no' and 'expiry_date' are required for batch rows.")
-
-                mfg_date = parse_iso_date(mfg_raw) if mfg_raw else None
-                expiry_date = parse_iso_date(exp_raw) if exp_raw else None
-                if mfg_date is not None and expiry_date is not None and expiry_date <= mfg_date:
-                    raise ValueError("expiry_date must be after mfg_date.")
-
                 if price_raw:
                     try:
-                        unit_price = Decimal(price_raw).quantize(Decimal("0.01"))
+                        parsed_price = Decimal(price_raw)
+                        if not parsed_price.is_finite():
+                            raise ValueError("unit_price must be finite.")
+                        unit_price = parsed_price.quantize(Decimal("0.01"))
                     except (InvalidOperation, ValueError) as exc:
                         raise ValueError(f"Invalid unit_price '{price_raw}'.") from exc
                     if unit_price < Decimal("0.00"):
@@ -322,6 +326,19 @@ def import_inventory_csv(
                         raise ValueError("quantity must be >= 0.")
                 else:
                     quantity = 0
+
+                has_batch_info = bool(batch_no or exp_raw)
+                if has_batch_info and not (batch_no and exp_raw):
+                    raise ValueError("Both 'batch_no' and 'expiry_date' are required for batch rows.")
+                if not has_batch_info and (mfg_raw or quantity > 0):
+                    raise ValueError(
+                        "Both 'batch_no' and 'expiry_date' are required when 'mfg_date' or 'quantity' is provided."
+                    )
+
+                mfg_date = parse_iso_date(mfg_raw) if mfg_raw else None
+                expiry_date = parse_iso_date(exp_raw) if exp_raw else None
+                if mfg_date is not None and expiry_date is not None and expiry_date <= mfg_date:
+                    raise ValueError("expiry_date must be after mfg_date.")
 
                 supplier_obj: Supplier | None = None
                 if supplier_name:

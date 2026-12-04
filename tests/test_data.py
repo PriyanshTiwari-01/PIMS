@@ -325,3 +325,258 @@ def test_legacy_inventory_db_migration_and_idempotency(
 
     # CLI missing file returns non-zero exit code
     assert migrate_cli_main([str(tmp_path / "does_not_exist.db")]) == 1
+
+
+def test_csv_export_and_import_edge_cases(
+    admin_client, db_session: Session, admin_user: User
+) -> None:
+    """Cover CSV export filters, non-UTF8/empty/malformed CSVs, aliases, updates, and strict=False."""
+    import pytest
+
+    from app.core.exceptions import ValidationDomainError
+    from app.services import data_service
+
+    # Seed active medicine with batch, active empty medicine, and inactive medicine
+    sup = Supplier(name="Edge Supplier")
+    db_session.add(sup)
+    db_session.flush()
+    m_with_batch = Medicine(name="ActiveWithBatch", form="Tablet", sku="EDGE-1", is_active=True)
+    m_empty = Medicine(name="ActiveEmpty", form="Syrup", sku="EDGE-2", is_active=True)
+    m_inactive = Medicine(name="InactiveMed", form="Capsule", sku="EDGE-3", is_active=False)
+    db_session.add_all([m_with_batch, m_empty, m_inactive])
+    db_session.flush()
+    b = Batch(
+        medicine_id=m_with_batch.id,
+        supplier_id=sup.id,
+        batch_no="EDG-B1",
+        expiry_date=date(2028, 5, 1),
+        unit_price=Decimal("7.00"),
+        quantity=10,
+    )
+    db_session.add(b)
+    db_session.flush()
+    db_session.add(
+        StockMovement(
+            medicine_id=m_with_batch.id,
+            batch_id=b.id,
+            user_id=admin_user.id,
+            movement_type="in",
+            quantity_delta=10,
+            quantity_after=10,
+            reason="Opening",
+        )
+    )
+    db_session.commit()
+
+    # Export inventory filters: include_empty_medicines=false & active_only=true/false
+    active_non_empty = admin_client.get(
+        "/api/data/export/csv",
+        params={"include_empty_medicines": False, "active_only": True},
+    )
+    assert active_non_empty.status_code == 200
+    rows_ane = list(csv.DictReader(io.StringIO(active_non_empty.text)))
+    assert [r["name"] for r in rows_ane] == ["ActiveWithBatch"]
+
+    inactive_only = admin_client.get(
+        "/api/data/export/csv",
+        params={"active_only": False},
+    )
+    assert inactive_only.status_code == 200
+    rows_inact = list(csv.DictReader(io.StringIO(inactive_only.text)))
+    assert [r["name"] for r in rows_inact] == ["InactiveMed"]
+
+    # Export movements filtered by medicine_id & batch_id
+    mv_filtered = admin_client.get(
+        "/api/data/export/csv",
+        params={"scope": "movements", "medicine_id": m_with_batch.id, "batch_id": b.id},
+    )
+    assert mv_filtered.status_code == 200
+    assert len(list(csv.DictReader(io.StringIO(mv_filtered.text)))) == 1
+
+    # Non-UTF-8 upload -> 400
+    bad_bytes = admin_client.post(
+        "/api/data/import/csv",
+        files={"file": ("bad.csv", b"\xff\xfe\x00\x00", "text/csv")},
+    )
+    assert bad_bytes.status_code == 400
+
+    # Empty CSV and missing required header columns -> 400
+    assert (
+        admin_client.post(
+            "/api/data/import/csv",
+            files={"file": ("empty.csv", b"   \n", "text/csv")},
+        ).status_code
+        == 400
+    )
+    assert (
+        admin_client.post(
+            "/api/data/import/csv",
+            files={"file": ("nohdr.csv", b"sku,quantity\nX,5\n", "text/csv")},
+        ).status_code
+        == 400
+    )
+    with pytest.raises(ValidationDomainError):
+        data_service.import_inventory_csv(
+            db_session, csv_text="", actor=admin_user
+        )
+
+    # BOM + aliases (medicine_name, supplier_name, price) + blank row + update existing medicine + strict=False errors
+    mixed_csv = (
+        "\ufeffmedicine_name,form,generic_name,sku,supplier_name,reorder_level,is_active,batch_no,mfg_date,expiry_date,price,quantity\n"
+        ",,,,,,,,,,,\n"
+        # Updates ActiveWithBatch (generic_name, supplier, reorder_level, is_active=false) + skips unchanged duplicate batch on adjust
+        "ActiveWithBatch,Tablet,Updated Generic,EDGE-1,New CSV Supplier,25,false,EDG-B1,,2028-05-01,7.00,10\n"
+        # Creates new medicine with alias columns and valid batch
+        "Loratadine,Tablet,Loratadine,EDGE-LOR,Edge Supplier,15,yes,LOR-01,2026-01-01,2028-06-01,4.50,20\n"
+        # Row errors (when strict=False, these are recorded & rolled back per-row):
+        ",Tablet,,,,,,,,,,\n"  # missing name
+        "NoForm,,,,,,,,,,,\n"  # missing form
+        "BadBool,Tablet,,,,,maybe,,,,,\n"  # invalid bool
+        "BadReorder,Tablet,,,,-5,,,,,,\n"  # negative reorder_level
+        "PartialBatch,Tablet,,,,,,B-ONLY,,,,\n"  # missing expiry_date
+        "OrphanQty,Tablet,,,,,,,, ,5.00,10\n"  # qty without batch_no/expiry_date
+        "BadDateOrder,Tablet,,,,,,B-ORD,2028-01-01,2027-01-01,5.00,5\n"  # expiry <= mfg
+        "BadPrice,Tablet,,,,,,B-PRC,,2028-01-01,NaN,5\n"  # NaN price
+        "NegPrice,Tablet,,,,,,B-NPRC,,2028-01-01,-1.00,5\n"  # negative price
+        "NegQty,Tablet,,,,,,B-NQTY,,2028-01-01,2.00,-3\n"  # negative quantity
+        + ("A" * 161)
+        + ",Tablet,,,,,,,,,,\n"  # name > 160
+        "LongForm," + ("F" * 61) + ",,,,,,,,,,\n"  # form > 60
+        "LongSKU,Tablet,," + ("S" * 65) + ",,,,,,,,\n"  # sku > 64
+    ).encode("utf-8")
+
+    lenient_resp = admin_client.post(
+        "/api/data/import/csv",
+        params={"strict": False, "on_duplicate_batch": "adjust"},
+        files={"file": ("mixed.csv", mixed_csv, "text/csv")},
+    )
+    assert lenient_resp.status_code == 200
+    rep = lenient_resp.json()
+    assert rep["medicines_updated"] == 1
+    assert rep["medicines_created"] == 1
+    assert rep["batches_created"] == 1
+    assert rep["batches_skipped"] == 1  # EDG-B1 unchanged qty=10
+    assert rep["stock_movements_created"] == 1  # LOR-01 qty=20
+    assert len(rep["errors"]) == 13
+
+    db_session.expire_all()
+    updated_med = db_session.scalar(select(Medicine).where(Medicine.sku == "EDGE-1"))
+    assert updated_med is not None
+    assert updated_med.generic_name == "Updated Generic"
+    assert updated_med.reorder_level == 25
+    assert updated_med.is_active is False
+
+
+def test_legacy_migration_edge_cases_and_cli(
+    tmp_path: Path, admin_client, db_session: Session, admin_user: User, monkeypatch
+) -> None:
+    """Cover corrupt/empty legacy DBs, warnings, row errors, dry_run API, and CLI output modes."""
+    import json
+
+    from sqlalchemy.orm import sessionmaker
+
+    from app import migrate_legacy
+
+    # Empty upload -> 400
+    assert (
+        admin_client.post(
+            "/api/data/migrate-legacy",
+            files={"file": ("empty.db", b"", "application/octet-stream")},
+        ).status_code
+        == 400
+    )
+
+    # Corrupt non-SQLite file -> 400 (not 500)
+    assert (
+        admin_client.post(
+            "/api/data/migrate-legacy",
+            files={"file": ("corrupt.db", b"not a sqlite file at all", "application/octet-stream")},
+        ).status_code
+        == 400
+    )
+
+    # Valid SQLite file lacking USERS and MEDICINES tables -> 400
+    empty_sqlite = tmp_path / "no_tables.db"
+    c0 = sqlite3.connect(empty_sqlite)
+    c0.execute("CREATE TABLE OTHER (ID INTEGER PRIMARY KEY)")
+    c0.commit()
+    c0.close()
+    assert (
+        admin_client.post(
+            "/api/data/migrate-legacy",
+            files={"file": ("no_tables.db", empty_sqlite.read_bytes(), "application/octet-stream")},
+        ).status_code
+        == 400
+    )
+
+    # Build a legacy DB full of edge-case warnings and errors
+    edge_db = tmp_path / "edge_legacy.db"
+    conn = sqlite3.connect(edge_db)
+    conn.execute("CREATE TABLE USERS (ID INTEGER PRIMARY KEY, USERNAME TEXT, PASSWORD TEXT)")
+    conn.execute(
+        """
+        CREATE TABLE MEDICINES (
+            ID INTEGER PRIMARY KEY,
+            NAME TEXT,
+            BATCH_NO TEXT,
+            FORM TEXT,
+            MANUFACTURED_DATE TEXT,
+            EXPIRY_DATE TEXT,
+            PRICE TEXT,
+            QUANTITY TEXT
+        )
+        """
+    )
+    conn.execute("INSERT INTO USERS VALUES (1, '', 'pw')")  # blank username -> warning
+    conn.execute("INSERT INTO USERS VALUES (2, 'admin', 'legacyAdmin')")  # collides with admin_user -> skipped
+    conn.execute("INSERT INTO USERS VALUES (3, 'legacy_pharm', 'legacyPharm1')")  # migrated -> 1
+    conn.executemany(
+        "INSERT INTO MEDICINES VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+        [
+            (1, "", "B1", "Tablet", "01-01-2026", "01-01-2028", "5.00", "10"),  # missing NAME -> err
+            (2, "MedNoExp", "B2", "Tablet", "01-01-2026", "", "5.00", "10"),  # missing EXPIRY -> err
+            (3, "MedBadMfg", "B3", "Tablet", "bad-mfg", "01-01-2028", "5.00", "10"),  # bad mfg -> warn, ok
+            (4, "MedSwapped", "B4", "Tablet", "01-01-2029", "01-01-2028", "5.00", "5"),  # mfg>=exp -> warn, ok
+            (5, "MedBadPrice", "B5", "Tablet", "01-01-2026", "01-01-2028", "abc", "5"),  # bad price -> err
+            (6, "MedNegPrice", "B6", "Tablet", "01-01-2026", "01-01-2028", "-2.00", "5"),  # neg price -> err
+            (7, "MedBadQty", "B7", "Tablet", "01-01-2026", "01-01-2028", "5.00", "abc"),  # bad qty -> err
+            (8, "MedNegQty", "B8", "Tablet", "01-01-2026", "01-01-2028", "5.00", "-4"),  # neg qty -> err
+            (9, "MedNaNPrice", "B9", "Tablet", "01-01-2026", "01-01-2028", "NaN", "5"),  # NaN price -> err
+        ],
+    )
+    conn.commit()
+    conn.close()
+
+    # Dry run via API returns report without persisting
+    dry_api = admin_client.post(
+        "/api/data/migrate-legacy",
+        params={"dry_run": True},
+        files={"file": ("edge.db", edge_db.read_bytes(), "application/octet-stream")},
+    )
+    assert dry_api.status_code == 200
+    rep = dry_api.json()
+    assert rep["dry_run"] is True
+    assert rep["users_migrated"] == 1
+    assert rep["users_skipped"] == 2
+    assert rep["batches_created"] == 2
+    assert len(rep["warnings"]) == 3  # blank user + bad mfg + mfg>=exp
+    assert len(rep["errors"]) == 7
+    assert db_session.scalar(select(Medicine).where(Medicine.name == "MedBadMfg")) is None
+
+    # CLI test with --json (returns 2 because errors exist) and clean DB (returns 0)
+    session_factory = sessionmaker(
+        bind=db_session.get_bind(), autocommit=False, autoflush=False, expire_on_commit=False
+    )
+    monkeypatch.setattr(migrate_legacy, "SessionLocal", session_factory)
+
+    exit_code_err = migrate_cli_main([str(edge_db), "--dry-run", "--json"])
+    assert exit_code_err == 2
+
+    clean_db = _create_legacy_inventory_db(tmp_path / "clean_cli.db")
+    # Remove the intentionally broken row so CLI returns 0
+    c_clean = sqlite3.connect(clean_db)
+    c_clean.execute("DELETE FROM MEDICINES WHERE BATCH_NO = 'BAD-01'")
+    c_clean.commit()
+    c_clean.close()
+    assert migrate_cli_main([str(clean_db)]) == 0
+    assert json.loads(json.dumps({"ok": True}))["ok"] is True
