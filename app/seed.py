@@ -7,14 +7,12 @@ import os
 from datetime import date, timedelta
 from decimal import Decimal
 
-from argon2 import PasswordHasher
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.core.security import hash_password
 from app.database import SessionLocal
 from app.models import AuditLog, Batch, Medicine, StockMovement, Supplier, User
-
-_hasher = PasswordHasher()
 
 
 def seed_database(db: Session, *, reference_date: date | None = None) -> dict[str, int]:
@@ -45,7 +43,7 @@ def seed_database(db: Session, *, reference_date: date | None = None) -> dict[st
             user = User(
                 username=username,
                 full_name=full_name,
-                password_hash=_hasher.hash(raw_password),
+                password_hash=hash_password(raw_password),
                 role=role,
                 is_active=True,
                 must_reset_password=True,
