@@ -23,9 +23,11 @@ from app.database import SessionLocal, create_db_engine, get_db
 from app.routers import alerts as alerts_router
 from app.routers import auth as auth_router
 from app.routers import batches as batches_router
+from app.routers import data as data_router
 from app.routers import medicines as medicines_router
 from app.routers import stock as stock_router
 from app.routers import users as users_router
+from app.services.data_service import CsvImportValidationError
 
 BASE_DIR = Path(__file__).resolve().parent
 STATIC_DIR = BASE_DIR / "static"
@@ -61,6 +63,19 @@ def _register_exception_handlers(application: FastAPI) -> None:
     @application.exception_handler(ConflictError)
     async def _conflict_error(_request: Request, exc: ConflictError) -> JSONResponse:
         return JSONResponse(status_code=409, content={"detail": str(exc)})
+
+    @application.exception_handler(CsvImportValidationError)
+    async def _csv_validation_error(
+        _request: Request, exc: CsvImportValidationError
+    ) -> JSONResponse:
+        return JSONResponse(
+            status_code=400,
+            content={
+                "detail": str(exc),
+                "errors": [err.model_dump() for err in exc.report.errors],
+                "report": exc.report.model_dump(),
+            },
+        )
 
     @application.exception_handler(ValidationDomainError)
     async def _validation_error(
@@ -120,6 +135,7 @@ def create_app(
     application.include_router(batches_router.router)
     application.include_router(stock_router.router)
     application.include_router(alerts_router.router)
+    application.include_router(data_router.router)
     application.include_router(users_router.router)
 
     @application.get("/health", tags=["system"])
