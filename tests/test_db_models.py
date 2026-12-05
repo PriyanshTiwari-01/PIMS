@@ -12,6 +12,7 @@ from sqlalchemy import inspect, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, sessionmaker
 
+from app.config import Settings
 from app.database import create_db_engine
 from app.models import AuditLog, Batch, Medicine, StockMovement, Supplier, User
 from app.seed import seed_database
@@ -198,9 +199,29 @@ def test_seed_database_is_idempotent_and_hashes_passwords(tmp_path: Path) -> Non
 
     eng = create_db_engine(db_url)
     session_factory = sessionmaker(bind=eng, autocommit=False, autoflush=False, expire_on_commit=False)
+    seed_settings = Settings(
+        _env_file=None,
+        secret_key="test-only-session-signing-secret-key-at-least-32-chars",
+        initial_admin_username="admin",
+        initial_admin_password="SeedTest!AdminPass2026",
+        initial_pharmacist_username="pharmacist",
+        initial_pharmacist_password="SeedTest!PharmPass2026",
+    )
     try:
         with session_factory() as db:
-            first_counts = seed_database(db, reference_date=date(2026, 12, 5))
+            with pytest.raises(ValueError, match="INITIAL_ADMIN_PASSWORD"):
+                seed_database(
+                    db,
+                    app_settings=Settings(
+                        _env_file=None,
+                        secret_key="test-only-session-signing-secret-key-at-least-32-chars",
+                        initial_admin_password="admin123",
+                    ),
+                )
+
+            first_counts = seed_database(
+                db, reference_date=date(2026, 12, 5), app_settings=seed_settings
+            )
             assert first_counts["users"] == 2
             assert first_counts["suppliers"] == 3
             assert first_counts["medicines"] == 6
@@ -210,10 +231,13 @@ def test_seed_database_is_idempotent_and_hashes_passwords(tmp_path: Path) -> Non
             admin = db.scalar(select(User).where(User.username == "admin"))
             assert admin is not None
             assert admin.password_hash.startswith("$argon2")
-            assert PasswordHasher().verify(admin.password_hash, "ChangeMe!Admin2026")
+            assert PasswordHasher().verify(admin.password_hash, "SeedTest!AdminPass2026")
+            assert admin.must_reset_password is True
 
         with session_factory() as db:
-            second_counts = seed_database(db, reference_date=date(2026, 12, 5))
+            second_counts = seed_database(
+                db, reference_date=date(2026, 12, 5), app_settings=seed_settings
+            )
             assert second_counts == {
                 "users": 0,
                 "suppliers": 0,

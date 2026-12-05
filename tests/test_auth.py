@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -417,3 +419,122 @@ def test_auth_edge_cases_and_admin_user_updates(
     )
     assert demote_ok.status_code == 200
     assert demote_ok.json()["role"] == "pharmacist"
+
+
+def test_cookie_secure_flag_configurable_via_settings(
+    tmp_path: Path, db_engine, db_session: Session, admin_user: User
+) -> None:
+    """Session cookie Secure flag defaults to False and turns on when COOKIE_SECURE=true."""
+    from fastapi.testclient import TestClient
+    from sqlalchemy.orm import sessionmaker
+
+    from app.database import get_db
+    from app.main import create_app
+
+    db_url = f"sqlite:///{(tmp_path / 'secure_cookie.db').as_posix()}"
+    secure_settings = Settings(
+        _env_file=None,
+        secret_key="test-only-session-signing-secret-key-at-least-32-chars",
+        cookie_secure=True,
+    )
+    app = create_app(database_url=db_url, app_settings=secure_settings)
+    session_local = sessionmaker(
+        bind=db_engine, autocommit=False, autoflush=False, expire_on_commit=False
+    )
+
+    def _override():
+        db = session_local()
+        try:
+            yield db
+        finally:
+            db.close()
+
+    app.dependency_overrides[get_db] = _override
+    try:
+        with TestClient(app) as secure_client:
+            login_resp = secure_client.post(
+                "/api/auth/login",
+                json={"username": admin_user.username, "password": "AdminPass!123"},
+            )
+            assert login_resp.status_code == 200
+            set_cookie = login_resp.headers.get("set-cookie", "")
+            assert "HttpOnly" in set_cookie
+            assert "Secure" in set_cookie
+
+            logout_resp = secure_client.post("/api/auth/logout")
+            assert logout_resp.status_code == 200
+            assert "Secure" in logout_resp.headers.get("set-cookie", "")
+    finally:
+        app.state.engine.dispose()
+
+
+def test_admin_with_obvious_default_password_is_flagged_and_blocked_until_reset(
+    tmp_path: Path,
+) -> None:
+    """Startup check flags admin with obvious default password and API blocks operational routes until changed."""
+    from fastapi.testclient import TestClient
+    from sqlalchemy.orm import sessionmaker
+
+    from app.database import Base, create_db_engine
+    from app.main import create_app
+
+    db_url = f"sqlite:///{(tmp_path / 'default_admin_pw.db').as_posix()}"
+    eng = create_db_engine(db_url)
+    Base.metadata.create_all(bind=eng)
+    session_local = sessionmaker(
+        bind=eng, autocommit=False, autoflush=False, expire_on_commit=False
+    )
+    with session_local() as db:
+        db.add(
+            User(
+                username="admin",
+                full_name="Legacy Admin",
+                password_hash=hash_password("admin123"),
+                role="admin",
+                is_active=True,
+                must_reset_password=False,
+            )
+        )
+        db.commit()
+    eng.dispose()
+
+    app = create_app(
+        database_url=db_url,
+        app_settings=Settings(
+            _env_file=None,
+            secret_key="test-only-session-signing-secret-key-at-least-32-chars",
+        ),
+    )
+    try:
+        with TestClient(app) as c:
+            # Startup lifespan should have flagged must_reset_password=True
+            login_resp = c.post(
+                "/api/auth/login",
+                json={"username": "admin", "password": "admin123"},
+            )
+            assert login_resp.status_code == 200
+            assert login_resp.json()["user"]["must_reset_password"] is True
+
+            # Operational endpoints must be blocked until password is changed
+            meds_resp = c.get("/api/medicines")
+            assert meds_resp.status_code == 403
+            assert "Password change required" in meds_resp.json()["detail"]
+
+            # Changing to another obvious default must be rejected
+            weak_change = c.post(
+                "/api/auth/change-password",
+                json={"current_password": "admin123", "new_password": "password123"},
+            )
+            assert weak_change.status_code == 400
+
+            # Changing to a strong password clears must_reset_password and unlocks API
+            good_change = c.post(
+                "/api/auth/change-password",
+                json={"current_password": "admin123", "new_password": "StrongAdmin!2026"},
+            )
+            assert good_change.status_code == 200
+            assert good_change.json()["must_reset_password"] is False
+
+            assert c.get("/api/medicines").status_code == 200
+    finally:
+        app.state.engine.dispose()

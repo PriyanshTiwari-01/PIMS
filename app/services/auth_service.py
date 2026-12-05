@@ -16,6 +16,7 @@ from app.core.exceptions import (
 from app.core.security import (
     LoginRateLimiter,
     hash_password,
+    is_obvious_default_password,
     make_rate_limit_key,
     needs_rehash,
     verify_password,
@@ -83,6 +84,21 @@ def authenticate_user(
     if needs_rehash(user.password_hash):
         user.password_hash = hash_password(password)
 
+    if (
+        user.role == "admin"
+        and is_obvious_default_password(password)
+        and not user.must_reset_password
+    ):
+        user.must_reset_password = True
+        _record_audit(
+            db,
+            user_id=user.id,
+            action="auth.default_password_reset_forced",
+            entity_type="user",
+            entity_id=str(user.id),
+            ip_address=client_ip,
+        )
+
     rate_limiter.reset(rate_key)
     _record_audit(
         db,
@@ -125,6 +141,8 @@ def change_password(
         raise AuthenticationError("Current password is incorrect.")
     if current_password == new_password:
         raise ValidationDomainError("New password must be different from current password.")
+    if is_obvious_default_password(new_password):
+        raise ValidationDomainError("New password must not be an obvious default password.")
 
     user.password_hash = hash_password(new_password)
     user.must_reset_password = False
@@ -159,6 +177,8 @@ def create_user(
     )
     if existing is not None:
         raise ConflictError(f"Username '{payload.username}' already exists.")
+    if is_obvious_default_password(payload.password):
+        raise ValidationDomainError("Password must not be an obvious default password.")
 
     user = User(
         username=payload.username,

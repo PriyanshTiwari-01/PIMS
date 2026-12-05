@@ -737,3 +737,74 @@ def test_error_pages_empty_states_and_accessibility_landmarks(
         assert "✨" not in text and "sparkle" not in text.lower()
 
 
+def test_ui_admin_forced_password_change_on_default_password(
+    client: TestClient, db_session: Session
+) -> None:
+    """Admin logging in with an obvious default password is forced onto /account/force-password."""
+    admin = User(
+        username="default_admin",
+        full_name="Default Admin",
+        password_hash=hash_password("admin123"),
+        role="admin",
+        is_active=True,
+        must_reset_password=False,
+    )
+    db_session.add(admin)
+    db_session.commit()
+
+    # Default cookie_secure is False so Secure is not set on local HTTP login
+    login_resp = client.post(
+        "/login",
+        data={"username": "default_admin", "password": "admin123", "next": "/"},
+        follow_redirects=False,
+    )
+    assert login_resp.status_code == 303
+    assert login_resp.headers["location"] == "/account/force-password"
+    set_cookie = login_resp.headers.get("set-cookie", "")
+    assert "HttpOnly" in set_cookie
+    assert "Secure" not in set_cookie
+
+    # Attempting to visit / or /inventory redirects to /account/force-password
+    assert client.get("/", follow_redirects=False).headers["location"] == "/account/force-password"
+    assert (
+        client.get("/inventory", follow_redirects=False).headers["location"]
+        == "/account/force-password"
+    )
+    htmx_redir = client.get("/inventory", headers={"HX-Request": "true"})
+    assert htmx_redir.headers.get("hx-redirect") == "/account/force-password"
+
+    force_page = client.get("/account/force-password")
+    assert force_page.status_code == 200
+    assert "Update Administrator Password" in force_page.text
+
+    # Obvious default replacement rejected
+    bad_reset = client.post(
+        "/account/force-password",
+        data={
+            "current_password": "admin123",
+            "new_password": "password123",
+            "confirm_password": "password123",
+        },
+        follow_redirects=False,
+    )
+    assert bad_reset.status_code == 400
+    assert "obvious default" in bad_reset.text
+
+    # Valid strong password unlocks dashboard
+    ok_reset = client.post(
+        "/account/force-password",
+        data={
+            "current_password": "admin123",
+            "new_password": "StrongAdminPass!2026",
+            "confirm_password": "StrongAdminPass!2026",
+        },
+        follow_redirects=False,
+    )
+    assert ok_reset.status_code == 303
+    assert ok_reset.headers["location"] == "/"
+
+    dash = client.get("/")
+    assert dash.status_code == 200
+    assert "Pharmacy Dashboard" in dash.text
+
+

@@ -1,7 +1,15 @@
 """Shared pytest fixtures for PIMS tests."""
 
+import os
 from pathlib import Path
 from typing import Generator
+
+os.environ.setdefault("SECRET_KEY", "test-only-session-signing-secret-key-at-least-32-chars")
+os.environ.setdefault("COOKIE_SECURE", "false")
+os.environ.setdefault("INITIAL_ADMIN_USERNAME", "admin")
+os.environ.setdefault("INITIAL_ADMIN_PASSWORD", "TestOnly!AdminPass2026")
+os.environ.setdefault("INITIAL_PHARMACIST_USERNAME", "pharmacist")
+os.environ.setdefault("INITIAL_PHARMACIST_PASSWORD", "TestOnly!PharmPass2026")
 
 import pytest
 from fastapi.testclient import TestClient
@@ -9,6 +17,7 @@ from sqlalchemy import Engine
 from sqlalchemy.orm import Session, sessionmaker
 
 from app import models  # noqa: F401
+from app.config import Settings
 from app.core.security import hash_password
 from app.database import Base, create_db_engine, get_db
 from app.main import create_app
@@ -52,7 +61,16 @@ def db_session(db_engine: Engine) -> Generator[Session, None, None]:
 @pytest.fixture()
 def client(tmp_db_url: str, db_engine: Engine) -> Generator[TestClient, None, None]:
     """Yield a FastAPI TestClient wired to the isolated test SQLite database."""
-    application = create_app(database_url=tmp_db_url)
+    test_settings = Settings(
+        _env_file=None,
+        secret_key="test-only-session-signing-secret-key-at-least-32-chars",
+        cookie_secure=False,
+        initial_admin_username="admin",
+        initial_admin_password="TestOnly!AdminPass2026",
+        initial_pharmacist_username="pharmacist",
+        initial_pharmacist_password="TestOnly!PharmPass2026",
+    )
+    application = create_app(database_url=tmp_db_url, app_settings=test_settings)
     testing_session_local = sessionmaker(
         bind=db_engine,
         autocommit=False,

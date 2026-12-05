@@ -81,6 +81,11 @@ def require_roles(*allowed_roles: str) -> Callable[[User], User]:
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail="Insufficient permissions.",
             )
+        if user.role == "admin" and user.must_reset_password:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Password change required before accessing this resource.",
+            )
         return user
 
     return _checker

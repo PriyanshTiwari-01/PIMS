@@ -3,23 +3,58 @@
 from __future__ import annotations
 
 import json
-import os
 from datetime import date, timedelta
 from decimal import Decimal
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.core.security import hash_password
+from app.config import Settings, get_settings
+from app.core.security import hash_password, is_obvious_default_password
 from app.database import SessionLocal
 from app.models import AuditLog, Batch, Medicine, StockMovement, Supplier, User
 
 
-def seed_database(db: Session, *, reference_date: date | None = None) -> dict[str, int]:
+def seed_database(
+    db: Session,
+    *,
+    reference_date: date | None = None,
+    app_settings: Settings | None = None,
+) -> dict[str, int]:
     """Populate initial users, suppliers, medicines, batches, and stock movements idempotently.
 
+    Reads initial credentials from Settings (.env / environment variables) and refuses
+    to seed if the initial admin password is missing or set to an obvious default.
     Returns counts of newly created records per entity type.
     """
+    runtime_settings = app_settings or get_settings()
+    admin_username = runtime_settings.initial_admin_username.strip()
+    admin_password = runtime_settings.initial_admin_password
+    if not admin_username:
+        raise ValueError("INITIAL_ADMIN_USERNAME must not be empty.")
+    if is_obvious_default_password(admin_password):
+        raise ValueError(
+            "INITIAL_ADMIN_PASSWORD must be set in .env or environment to a strong, "
+            "non-default password before seeding."
+        )
+
+    user_specs: list[tuple[str, str, str, str]] = [
+        (admin_username, "Pharmacy Administrator", "admin", admin_password),
+    ]
+
+    pharm_username = runtime_settings.initial_pharmacist_username.strip()
+    pharm_password = runtime_settings.initial_pharmacist_password
+    if pharm_password:
+        if not pharm_username:
+            raise ValueError("INITIAL_PHARMACIST_USERNAME must not be empty.")
+        if is_obvious_default_password(pharm_password):
+            raise ValueError(
+                "INITIAL_PHARMACIST_PASSWORD must not be an obvious default or placeholder."
+            )
+        user_specs.append(
+            (pharm_username, "Lead Pharmacist", "pharmacist", pharm_password)
+        )
+
     today = reference_date or date.today()
     created = {
         "users": 0,
@@ -28,14 +63,6 @@ def seed_database(db: Session, *, reference_date: date | None = None) -> dict[st
         "batches": 0,
         "stock_movements": 0,
     }
-
-    admin_password = os.environ.get("PIMS_SEED_ADMIN_PASSWORD", "ChangeMe!Admin2026")
-    pharm_password = os.environ.get("PIMS_SEED_PHARMACIST_PASSWORD", "ChangeMe!Pharm2026")
-
-    user_specs = [
-        ("admin", "Pharmacy Administrator", "admin", admin_password),
-        ("pharmacist", "Lead Pharmacist", "pharmacist", pharm_password),
-    ]
     users_by_name: dict[str, User] = {}
     for username, full_name, role, raw_password in user_specs:
         user = db.scalar(select(User).where(User.username == username))
@@ -162,7 +189,7 @@ def seed_database(db: Session, *, reference_date: date | None = None) -> dict[st
         },
     ]
 
-    admin_user = users_by_name["admin"]
+    admin_user = users_by_name[admin_username]
     for spec in medicine_specs:
         supplier = suppliers_by_name[spec["supplier_name"]]
         medicine = db.scalar(select(Medicine).where(Medicine.sku == spec["sku"]))

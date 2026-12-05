@@ -67,31 +67,35 @@ source .venv/bin/activate
 pip install -r requirements.txt
 ```
 
-### 2. Apply database migrations
+### 2. Configure environment variables (`.env`)
+
+Copy `.env.example` to `.env` and set a strong random `SECRET_KEY` plus your initial seed credentials:
+
+```powershell
+Copy-Item .env.example .env
+```
+
+At minimum, replace the placeholder values in `.env`:
+- `SECRET_KEY` — Long random string (`python -c "import secrets; print(secrets.token_urlsafe(32))"`)
+- `INITIAL_ADMIN_USERNAME` / `INITIAL_ADMIN_PASSWORD` — Initial administrator account credentials
+- `INITIAL_PHARMACIST_USERNAME` / `INITIAL_PHARMACIST_PASSWORD` — Optional initial pharmacist account credentials
+- `COOKIE_SECURE` — Keep `false` for local HTTP development; set `true` behind HTTPS in production
+
+The application refuses to start if `SECRET_KEY` is missing/default or if `INITIAL_ADMIN_PASSWORD` is left at an obvious default or placeholder.
+
+### 3. Apply database migrations
 
 ```bash
 alembic upgrade head
 ```
 
-### 3. Seed default users and sample pharmacy data
+### 4. Seed initial users and sample pharmacy data
 
 ```bash
 python -m app.seed
 ```
 
-Default seeded accounts (both have `must_reset_password=True` and prompt for a password change after sign-in):
-
-| Role | Username | Default Password | Environment Override |
-| :--- | :--- | :--- | :--- |
-| Administrator | `admin` | `ChangeMe!Admin2026` | `PIMS_SEED_ADMIN_PASSWORD` |
-| Pharmacist | `pharmacist` | `ChangeMe!Pharm2026` | `PIMS_SEED_PHARMACIST_PASSWORD` |
-
-You can override default passwords before running `python -m app.seed`:
-```powershell
-$env:PIMS_SEED_ADMIN_PASSWORD = "YourStrongAdminPassword!"
-$env:PIMS_SEED_PHARMACIST_PASSWORD = "YourStrongPharmPassword!"
-python -m app.seed
-```
+Seeded accounts are created with `must_reset_password=True`, and administrator accounts with a default or reset-flagged password are required to change their password before accessing the system.
 
 ## Running the Application
 
@@ -116,8 +120,10 @@ Then open `http://127.0.0.1:8000` in your browser and sign in.
 Settings in `app/config.py` can be set via environment variables or a `.env` file at the project root:
 
 - `DATABASE_URL` — SQLite connection string (default: `sqlite:///./pims.db`)
-- `SECRET_KEY` — Session signing secret (set a long random string in production)
+- `SECRET_KEY` — Session signing secret (required; must be at least 16 characters and not a placeholder/default)
 - `COOKIE_SECURE` — Set `true` behind HTTPS (default: `false` for local HTTP)
+- `INITIAL_ADMIN_USERNAME` / `INITIAL_ADMIN_PASSWORD` — Initial admin account credentials for `python -m app.seed`
+- `INITIAL_PHARMACIST_USERNAME` / `INITIAL_PHARMACIST_PASSWORD` — Optional initial pharmacist account credentials for `python -m app.seed`
 - `SESSION_MAX_AGE_SECONDS` — Session lifetime in seconds (default: `28800`)
 - `LOGIN_RATE_LIMIT_ATTEMPTS` / `LOGIN_RATE_LIMIT_WINDOW_SECONDS` — Login throttling (default: `5` attempts / `300` seconds)
 

@@ -85,6 +85,13 @@ class UiAuthRequiredError(Exception):
         self.next_url = next_url
 
 
+class UiPasswordResetRequiredError(Exception):
+    """Raised when an admin with must_reset_password=True requests a protected UI route."""
+
+    def __init__(self) -> None:
+        super().__init__("Password reset required")
+
+
 def _safe_next_url(next_url: str | None) -> str:
     if not next_url:
         return "/"
@@ -108,6 +115,12 @@ def get_ui_user(
         if request.url.query:
             target = f"{target}?{request.url.query}"
         raise UiAuthRequiredError(next_url=_safe_next_url(target))
+    if (
+        user.role == "admin"
+        and user.must_reset_password
+        and request.url.path not in ("/account/password", "/account/force-password", "/logout")
+    ):
+        raise UiPasswordResetRequiredError()
     return user
 
 
@@ -358,7 +371,12 @@ def login_submit(
         role=user.role,
         secret_key=app_settings.secret_key,
     )
-    redirect = RedirectResponse(url=safe_next, status_code=303)
+    target_url = (
+        "/account/force-password"
+        if user.role == "admin" and user.must_reset_password
+        else safe_next
+    )
+    redirect = RedirectResponse(url=target_url, status_code=303)
     redirect.set_cookie(
         key=app_settings.session_cookie_name,
         value=token,
@@ -391,7 +409,85 @@ def logout_submit(
     return redirect
 
 
-# ==================== Account Password Drawer ====================
+# ==================== Account Password Drawer & Forced Reset ====================
+
+
+@router.get("/account/force-password", response_class=HTMLResponse)
+def force_password_page(
+    request: Request,
+    current_user: User = Depends(get_ui_user),
+    app_settings: Settings = Depends(get_app_settings),
+) -> Response:
+    """Render mandatory password-change page for accounts requiring reset."""
+    if not current_user.must_reset_password:
+        return RedirectResponse(url="/", status_code=303)
+    return templates.TemplateResponse(
+        request,
+        "force_password.html",
+        {
+            "current_user": current_user,
+            "app_version": app_settings.app_version,
+            "error": None,
+        },
+    )
+
+
+@router.post("/account/force-password", response_class=HTMLResponse)
+def force_password_submit(
+    request: Request,
+    current_password: str = Form(default=""),
+    new_password: str = Form(default=""),
+    confirm_password: str = Form(default=""),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_ui_user),
+    app_settings: Settings = Depends(get_app_settings),
+    client_ip: str = Depends(get_client_ip),
+) -> Response:
+    """Process mandatory password update before allowing dashboard access."""
+    if new_password != confirm_password:
+        return templates.TemplateResponse(
+            request,
+            "force_password.html",
+            {
+                "current_user": current_user,
+                "app_version": app_settings.app_version,
+                "error": "New password and confirmation do not match.",
+            },
+            status_code=400,
+        )
+    if len(new_password) < 8:
+        return templates.TemplateResponse(
+            request,
+            "force_password.html",
+            {
+                "current_user": current_user,
+                "app_version": app_settings.app_version,
+                "error": "New password must be at least 8 characters.",
+            },
+            status_code=400,
+        )
+
+    try:
+        auth_service.change_password(
+            db,
+            user=current_user,
+            current_password=current_password,
+            new_password=new_password,
+            ip_address=client_ip,
+        )
+    except (AuthenticationError, ValidationDomainError) as exc:
+        return templates.TemplateResponse(
+            request,
+            "force_password.html",
+            {
+                "current_user": current_user,
+                "app_version": app_settings.app_version,
+                "error": str(exc),
+            },
+            status_code=400,
+        )
+
+    return RedirectResponse(url="/", status_code=303)
 
 
 @router.get("/account/password", response_class=HTMLResponse)
@@ -2267,3 +2363,11 @@ def build_login_redirect_response(request: Request, next_url: str) -> Response:
     if _is_htmx(request):
         return Response(status_code=200, headers={"HX-Redirect": login_url})
     return RedirectResponse(url=login_url, status_code=303)
+
+
+def build_force_password_redirect_response(request: Request) -> Response:
+    """Create either an HX-Redirect header or a 303 redirect to /account/force-password."""
+    target = "/account/force-password"
+    if _is_htmx(request):
+        return Response(status_code=200, headers={"HX-Redirect": target})
+    return RedirectResponse(url=target, status_code=303)

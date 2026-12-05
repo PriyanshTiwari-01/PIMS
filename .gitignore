@@ -16,6 +16,7 @@ env/
 # Testing & coverage
 .pytest_cache/
 .coverage
+.coverage.*
 coverage.xml
 htmlcov/
 
@@ -26,9 +27,16 @@ htmlcov/
 *.sqlite
 *.sqlite3
 
+# Local uploads & temporary files
+uploads/
+app/uploads/
+tmp/
+*.upload
+
 # Environment & local config
 .env
-.env.local
+.env.*
+!.env.example
 
 # IDE & OS
 .vscode/

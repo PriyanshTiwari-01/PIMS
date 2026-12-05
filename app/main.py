@@ -1,15 +1,16 @@
 """FastAPI application factory and core health routes."""
 
+from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import Depends, FastAPI, Request
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
-from sqlalchemy import text
+from sqlalchemy import inspect, select, text
 from sqlalchemy.orm import Session, sessionmaker
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from app.config import Settings, get_settings
+from app.config import Settings, get_settings, validate_startup_security
 from app.core.exceptions import (
     AuthenticationError,
     ConflictError,
@@ -19,8 +20,9 @@ from app.core.exceptions import (
     RateLimitExceededError,
     ValidationDomainError,
 )
-from app.core.security import LoginRateLimiter
-from app.database import SessionLocal, create_db_engine, get_db
+from app.core.security import LoginRateLimiter, matches_obvious_default_password
+from app.database import SessionLocal, create_db_engine, engine, get_db
+from app.models import AuditLog, User
 from app.routers import alerts as alerts_router
 from app.routers import auth as auth_router
 from app.routers import batches as batches_router
@@ -157,6 +159,55 @@ def _register_exception_handlers(application: FastAPI) -> None:
     ):
         return ui_router.build_login_redirect_response(request, exc.next_url)
 
+    @application.exception_handler(ui_router.UiPasswordResetRequiredError)
+    async def _ui_password_reset_required(
+        request: Request, _exc: ui_router.UiPasswordResetRequiredError
+    ):
+        return ui_router.build_force_password_redirect_response(request)
+
+
+def _enforce_admin_default_password_reset(application: FastAPI) -> None:
+    """Force password reset on startup if any active admin uses an obvious default password."""
+    session_factory = getattr(application.state, "session_factory", None)
+    db_engine = getattr(application.state, "engine", None)
+    if session_factory is None or db_engine is None:
+        return
+    if not inspect(db_engine).has_table("users"):
+        return
+
+    with session_factory() as db:
+        admins = list(
+            db.scalars(
+                select(User).where(
+                    User.role == "admin",
+                    User.is_active.is_(True),
+                    User.must_reset_password.is_(False),
+                )
+            ).all()
+        )
+        flagged_any = False
+        for admin in admins:
+            if matches_obvious_default_password(admin.password_hash):
+                admin.must_reset_password = True
+                db.add(
+                    AuditLog(
+                        user_id=admin.id,
+                        action="auth.default_password_reset_forced",
+                        entity_type="user",
+                        entity_id=str(admin.id),
+                        details='{"reason": "obvious_default_password_detected_at_startup"}',
+                    )
+                )
+                flagged_any = True
+        if flagged_any:
+            db.commit()
+
+
+@asynccontextmanager
+async def _lifespan(application: FastAPI):
+    _enforce_admin_default_password_reset(application)
+    yield
+
 
 def create_app(
     database_url: str | None = None,
@@ -165,11 +216,14 @@ def create_app(
 ) -> FastAPI:
     """Build and configure the FastAPI application."""
     runtime_settings = app_settings or get_settings()
+    validate_startup_security(runtime_settings)
+
     application = FastAPI(
         title=runtime_settings.app_title,
         version=runtime_settings.app_version,
         debug=runtime_settings.debug,
         telemetry={"tracing": False, "metrics": False, "logs": False},
+        lifespan=_lifespan,
     )
     application.state.settings = runtime_settings
     application.state.rate_limiter = LoginRateLimiter(
@@ -197,6 +251,7 @@ def create_app(
 
         application.dependency_overrides[get_db] = _override_get_db
     else:
+        application.state.engine = engine
         application.state.session_factory = SessionLocal
 
     _register_exception_handlers(application)

@@ -1,5 +1,8 @@
 """Scaffold tests verifying config, SQLite PRAGMAs, and /health endpoint."""
 
+from pathlib import Path
+
+import pytest
 from sqlalchemy import Engine, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, sessionmaker
@@ -10,13 +13,63 @@ from app.main import create_app
 
 
 def test_settings_defaults() -> None:
-    """Default settings reflect SQLite database and v2.0.0 metadata."""
-    s = Settings()
+    """Default settings reflect SQLite database, secure defaults, and v2.0.0 metadata."""
+    s = Settings(_env_file=None)
     assert s.app_name == "PIMS"
     assert s.app_version == "2.0.0"
     assert s.database_url.startswith("sqlite:///")
+    assert s.cookie_secure is False
     assert s.default_reorder_level == 10
     assert get_settings().app_name == "PIMS"
+
+
+def test_settings_load_from_dotenv_and_startup_security_guards(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """App loads credentials from .env and refuses insecure secrets or obvious default admin passwords."""
+    env_file = tmp_path / ".env"
+    env_file.write_text(
+        "\n".join(
+            [
+                "SECRET_KEY=env-loaded-random-signing-secret-key-987654",
+                "COOKIE_SECURE=true",
+                "INITIAL_ADMIN_USERNAME=chief_admin",
+                "INITIAL_ADMIN_PASSWORD=EnvStrong!AdminPass2026",
+            ]
+        ),
+        encoding="utf-8",
+    )
+    for var in (
+        "SECRET_KEY",
+        "COOKIE_SECURE",
+        "INITIAL_ADMIN_USERNAME",
+        "INITIAL_ADMIN_PASSWORD",
+    ):
+        monkeypatch.delenv(var, raising=False)
+
+    loaded = Settings(_env_file=env_file)
+    assert loaded.secret_key == "env-loaded-random-signing-secret-key-987654"
+    assert loaded.cookie_secure is True
+    assert loaded.initial_admin_username == "chief_admin"
+    assert loaded.initial_admin_password == "EnvStrong!AdminPass2026"
+
+    for bad_secret in ("", "short", "change-me-in-production-use-a-long-random-string", "replace-with-a-long-random-secret-key"):
+        with pytest.raises(RuntimeError, match="SECRET_KEY"):
+            create_app(
+                database_url=f"sqlite:///{(tmp_path / 'bad_secret.db').as_posix()}",
+                app_settings=Settings(_env_file=None, secret_key=bad_secret),
+            )
+
+    for bad_admin_pw in ("admin123", "admin", "password", "changeme", "replace-with-strong-admin-password"):
+        with pytest.raises(RuntimeError, match="INITIAL_ADMIN_PASSWORD"):
+            create_app(
+                database_url=f"sqlite:///{(tmp_path / 'bad_pw.db').as_posix()}",
+                app_settings=Settings(
+                    _env_file=None,
+                    secret_key="valid-long-random-test-secret-key-123456",
+                    initial_admin_password=bad_admin_pw,
+                ),
+            )
 
 
 def test_sqlite_pragmas_enabled(db_session: Session) -> None:

@@ -16,6 +16,84 @@ from itsdangerous import BadSignature, SignatureExpired, URLSafeTimedSerializer
 _PASSWORD_HASHER = PasswordHasher()
 _SESSION_SALT = "pims.session.v1"
 
+OBVIOUS_DEFAULT_SECRETS: frozenset[str] = frozenset(
+    {
+        "",
+        "secret",
+        "secret_key",
+        "secret-key",
+        "changeme",
+        "change-me",
+        "change-me-in-production",
+        "change-me-in-production-use-a-long-random-string",
+        "replace-with-a-long-random-secret-key",
+        "dev-secret",
+        "development",
+        "supersecret",
+        "your-secret-key",
+    }
+)
+
+OBVIOUS_DEFAULT_PASSWORDS: frozenset[str] = frozenset(
+    {
+        "",
+        "admin",
+        "admin123",
+        "admin@123",
+        "administrator",
+        "password",
+        "password123",
+        "pass123",
+        "123456",
+        "12345678",
+        "123456789",
+        "changeme",
+        "change-me",
+        "changeme!admin2026",
+        "changeme!pharm2026",
+        "replace-with-strong-admin-password",
+        "replace-with-strong-pharmacist-password",
+        "root",
+        "qwerty",
+        "letmein",
+        "default",
+    }
+)
+
+
+def is_insecure_secret_key(secret_key: str | None) -> bool:
+    """Return True if the session signing key is missing, too short, or a placeholder."""
+    if not secret_key:
+        return True
+    stripped = secret_key.strip()
+    lowered = stripped.lower()
+    if len(stripped) < 16:
+        return True
+    if lowered in OBVIOUS_DEFAULT_SECRETS:
+        return True
+    return lowered.startswith(("change-me", "changeme", "replace-with-", "your-"))
+
+
+def is_obvious_default_password(password: str | None) -> bool:
+    """Return True if a password is blank or matches a known default/placeholder."""
+    if not password:
+        return True
+    stripped = password.strip()
+    lowered = stripped.lower()
+    if not stripped or lowered in OBVIOUS_DEFAULT_PASSWORDS:
+        return True
+    return lowered.startswith(("change-me", "changeme", "replace-with-", "your-"))
+
+
+def matches_obvious_default_password(password_hash: str) -> bool:
+    """Return True if a stored password hash verifies against an obvious default password."""
+    if not password_hash:
+        return True
+    for candidate in OBVIOUS_DEFAULT_PASSWORDS:
+        if candidate and verify_password(password_hash, candidate):
+            return True
+    return False
+
 
 def hash_password(plain_password: str) -> str:
     """Hash a plaintext password using Argon2id."""
