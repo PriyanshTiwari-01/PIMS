@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, status
+from fastapi import APIRouter, Depends, Path, status
 from sqlalchemy.orm import Session
+
+from app.core.limits import MAX_SQLITE_INT
 
 from app.database import get_db
 from app.dependencies import get_client_ip, require_admin
@@ -39,8 +41,8 @@ def create_user(
 
 @router.patch("/{user_id}", response_model=UserResponse)
 def update_user(
-    user_id: int,
     payload: UserUpdateRequest,
+    user_id: int = Path(..., ge=1, le=MAX_SQLITE_INT),
     db: Session = Depends(get_db),
     admin: User = Depends(require_admin),
     client_ip: str = Depends(get_client_ip),

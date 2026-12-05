@@ -9,6 +9,7 @@ from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from app.core.exceptions import ConflictError, NotFoundError, ValidationDomainError
+from app.core.limits import MAX_PAGE
 from app.core.search import LIKE_ESCAPE_CHAR, build_ilike_pattern
 from app.models import Batch, Medicine, StockMovement, User
 from app.schemas.common import PaginatedResponse
@@ -76,8 +77,8 @@ def list_movements(
     page_size: int = 20,
 ) -> PaginatedResponse[StockMovementResponse]:
     """List stock movements with filters, search, date bounds, and pagination."""
-    if page < 1:
-        raise ValidationDomainError("Page must be >= 1.")
+    if page < 1 or page > MAX_PAGE:
+        raise ValidationDomainError(f"Page must be between 1 and {MAX_PAGE}.")
     if page_size < 1 or page_size > 100:
         raise ValidationDomainError("Page size must be between 1 and 100.")
     if sort_dir not in ("asc", "desc"):

@@ -4,8 +4,10 @@ from __future__ import annotations
 
 from datetime import date
 
-from fastapi import APIRouter, Depends, Query, Response, status
+from fastapi import APIRouter, Depends, Path, Query, Response, status
 from sqlalchemy.orm import Session
+
+from app.core.limits import MAX_PAGE, MAX_SQLITE_INT
 
 from app.database import get_db
 from app.dependencies import get_client_ip, require_admin, require_staff
@@ -26,14 +28,14 @@ router = APIRouter(tags=["batches"])
 
 @router.get("/api/batches", response_model=PaginatedResponse[BatchResponse])
 def list_batches(
-    medicine_id: int | None = Query(default=None, ge=1),
-    supplier_id: int | None = Query(default=None, ge=1),
+    medicine_id: int | None = Query(default=None, ge=1, le=MAX_SQLITE_INT),
+    supplier_id: int | None = Query(default=None, ge=1, le=MAX_SQLITE_INT),
     q: str | None = Query(default=None, description="Search batch number, medicine name, or SKU"),
     expiry_status: ExpiryFilter | None = Query(default=None),
     in_stock_only: bool = Query(default=False),
     sort_by: BatchSortField = Query(default="expiry_date"),
     sort_dir: SortDirection = Query(default="asc"),
-    page: int = Query(default=1, ge=1),
+    page: int = Query(default=1, ge=1, le=MAX_PAGE),
     page_size: int = Query(default=20, ge=1, le=100),
     reference_date: date | None = Query(default=None),
     db: Session = Depends(get_db),
@@ -60,9 +62,9 @@ def list_batches(
     response_model=PaginatedResponse[BatchResponse],
 )
 def list_medicine_batches(
-    medicine_id: int,
+    medicine_id: int = Path(..., ge=1, le=MAX_SQLITE_INT),
     in_stock_only: bool = Query(default=False),
-    page: int = Query(default=1, ge=1),
+    page: int = Query(default=1, ge=1, le=MAX_PAGE),
     page_size: int = Query(default=50, ge=1, le=100),
     reference_date: date | None = Query(default=None),
     db: Session = Depends(get_db),
@@ -81,7 +83,7 @@ def list_medicine_batches(
 
 @router.get("/api/batches/{batch_id}", response_model=BatchResponse)
 def get_batch(
-    batch_id: int,
+    batch_id: int = Path(..., ge=1, le=MAX_SQLITE_INT),
     reference_date: date | None = Query(default=None),
     db: Session = Depends(get_db),
     _user: User = Depends(require_staff),
@@ -109,8 +111,8 @@ def create_batch(
 
 @router.patch("/api/batches/{batch_id}", response_model=BatchResponse)
 def update_batch(
-    batch_id: int,
     payload: BatchUpdateRequest,
+    batch_id: int = Path(..., ge=1, le=MAX_SQLITE_INT),
     db: Session = Depends(get_db),
     current_user: User = Depends(require_staff),
     client_ip: str = Depends(get_client_ip),
@@ -127,7 +129,7 @@ def update_batch(
 
 @router.delete("/api/batches/{batch_id}", status_code=status.HTTP_204_NO_CONTENT)
 def delete_batch(
-    batch_id: int,
+    batch_id: int = Path(..., ge=1, le=MAX_SQLITE_INT),
     db: Session = Depends(get_db),
     current_admin: User = Depends(require_admin),
     client_ip: str = Depends(get_client_ip),

@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, quote, urlparse
 
-from fastapi import APIRouter, Depends, File, Form, Query, Request, Response, UploadFile
+from fastapi import APIRouter, Depends, File, Form, Path as ApiPath, Query, Request, Response, UploadFile
 from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
 from pydantic import ValidationError
@@ -26,6 +26,7 @@ from app.core.exceptions import (
     RateLimitExceededError,
     ValidationDomainError,
 )
+from app.core.limits import MAX_PAGE, MAX_SQLITE_INT
 from app.core.security import LoginRateLimiter, create_session_token
 from app.database import get_db
 from app.dependencies import (
@@ -136,7 +137,7 @@ def _parse_optional_int(raw: str | None) -> int | None:
         return None
     try:
         val = int(cleaned)
-        return val if val >= 1 else None
+        return val if 1 <= val <= MAX_SQLITE_INT else None
     except ValueError:
         return None
 
@@ -219,7 +220,7 @@ def _inventory_query_state(
     low_stock = _parse_bool_flag(low_stock_only)
     clean_sort_by = sort_by if sort_by in ALLOWED_SORT_FIELDS else "name"
     clean_sort_dir = sort_dir if sort_dir in ("asc", "desc") else "asc"
-    clean_page = max(1, page)
+    clean_page = min(MAX_PAGE, max(1, page))
     return {
         "q": clean_q,
         "form": clean_form,
@@ -239,7 +240,7 @@ def _filters_from_hx_current_url(request: Request) -> dict[str, Any]:
     qs = parse_qs(urlparse(current_url).query)
     raw_page = qs.get("page", ["1"])[0]
     try:
-        page_num = max(1, int(raw_page))
+        page_num = min(MAX_PAGE, max(1, int(raw_page)))
     except ValueError:
         page_num = 1
     return _inventory_query_state(
@@ -623,7 +624,7 @@ def inventory_page(
     low_stock_only: str | None = Query(default=None),
     sort_by: str | None = Query(default="name"),
     sort_dir: str | None = Query(default="asc"),
-    page: int = Query(default=1, ge=1),
+    page: int = Query(default=1, ge=1, le=MAX_PAGE),
     db: Session = Depends(get_db),
     current_user: User = Depends(get_ui_user),
     app_settings: Settings = Depends(get_app_settings),
@@ -784,7 +785,7 @@ def create_medicine_submit(
 @router.get("/inventory/{medicine_id}", response_class=HTMLResponse)
 def medicine_detail_drawer(
     request: Request,
-    medicine_id: int,
+    medicine_id: int = ApiPath(..., ge=1, le=MAX_SQLITE_INT),
     db: Session = Depends(get_db),
     _current_user: User = Depends(get_ui_user),
 ) -> HTMLResponse:
@@ -815,7 +816,7 @@ def medicine_detail_drawer(
 @router.post("/inventory/{medicine_id}/batches", response_class=HTMLResponse)
 def receive_batch_from_drawer(
     request: Request,
-    medicine_id: int,
+    medicine_id: int = ApiPath(..., ge=1, le=MAX_SQLITE_INT),
     batch_no: str = Form(default=""),
     initial_quantity: str = Form(default="0"),
     mfg_date: str = Form(default=""),
@@ -897,7 +898,7 @@ def receive_batch_from_drawer(
 @router.post("/inventory/batches/{batch_id}/adjust", response_class=HTMLResponse)
 def adjust_batch_from_drawer(
     request: Request,
-    batch_id: int,
+    batch_id: int = ApiPath(..., ge=1, le=MAX_SQLITE_INT),
     quantity_delta: str = Form(default="0"),
     reason: str = Form(default="Inventory adjustment"),
     db: Session = Depends(get_db),
@@ -971,7 +972,7 @@ def adjust_batch_from_drawer(
 @router.get("/inventory/{medicine_id}/edit", response_class=HTMLResponse)
 def edit_medicine_drawer(
     request: Request,
-    medicine_id: int,
+    medicine_id: int = ApiPath(..., ge=1, le=MAX_SQLITE_INT),
     db: Session = Depends(get_db),
     _current_user: User = Depends(get_ui_user),
 ) -> HTMLResponse:
@@ -1013,7 +1014,7 @@ def edit_medicine_drawer(
 @router.post("/inventory/{medicine_id}/edit", response_class=HTMLResponse)
 def edit_medicine_submit(
     request: Request,
-    medicine_id: int,
+    medicine_id: int = ApiPath(..., ge=1, le=MAX_SQLITE_INT),
     name: str = Form(default=""),
     generic_name: str = Form(default=""),
     form: str = Form(default=""),
@@ -1109,7 +1110,7 @@ def edit_medicine_submit(
 @router.post("/inventory/{medicine_id}/delete", response_class=HTMLResponse)
 def delete_medicine_submit(
     request: Request,
-    medicine_id: int,
+    medicine_id: int = ApiPath(..., ge=1, le=MAX_SQLITE_INT),
     soft: bool = Query(default=False),
     db: Session = Depends(get_db),
     current_user: User = Depends(get_ui_user),
@@ -1236,7 +1237,7 @@ def alerts_page(
 @router.post("/alerts/batches/{batch_id}/write-off", response_class=HTMLResponse)
 def write_off_expired_batch(
     request: Request,
-    batch_id: int,
+    batch_id: int = ApiPath(..., ge=1, le=MAX_SQLITE_INT),
     db: Session = Depends(get_db),
     current_user: User = Depends(get_ui_user),
     client_ip: str = Depends(get_client_ip),
@@ -1332,7 +1333,7 @@ def _movements_query_state(
         "parsed_from": parsed_from,
         "parsed_to": parsed_to,
         "sort_dir": clean_sort_dir,
-        "page": max(1, page),
+        "page": min(MAX_PAGE, max(1, page)),
     }
     return filters, error
 
@@ -1342,7 +1343,7 @@ def _movements_filters_from_hx_url(request: Request) -> dict[str, Any]:
     qs = parse_qs(urlparse(current_url).query)
     raw_page = qs.get("page", ["1"])[0]
     try:
-        page_num = max(1, int(raw_page))
+        page_num = min(MAX_PAGE, max(1, int(raw_page)))
     except ValueError:
         page_num = 1
     filters, _ = _movements_query_state(
@@ -1404,7 +1405,7 @@ def movements_page(
     date_from: str | None = Query(default=None),
     date_to: str | None = Query(default=None),
     sort_dir: str | None = Query(default="desc"),
-    page: int = Query(default=1, ge=1),
+    page: int = Query(default=1, ge=1, le=MAX_PAGE),
     db: Session = Depends(get_db),
     current_user: User = Depends(get_ui_user),
     app_settings: Settings = Depends(get_app_settings),
@@ -1648,7 +1649,7 @@ def _suppliers_query_state(
         "q": (q or "").strip(),
         "active_status": active_status,
         "active_bool": active_bool,
-        "page": max(1, page),
+        "page": min(MAX_PAGE, max(1, page)),
     }
 
 
@@ -1657,7 +1658,7 @@ def _suppliers_filters_from_hx_url(request: Request) -> dict[str, Any]:
     qs = parse_qs(urlparse(current_url).query)
     raw_page = qs.get("page", ["1"])[0]
     try:
-        page_num = max(1, int(raw_page))
+        page_num = min(MAX_PAGE, max(1, int(raw_page)))
     except ValueError:
         page_num = 1
     return _suppliers_query_state(
@@ -1692,7 +1693,7 @@ def suppliers_page(
     request: Request,
     q: str | None = Query(default=None),
     active_only: str | None = Query(default="true"),
-    page: int = Query(default=1, ge=1),
+    page: int = Query(default=1, ge=1, le=MAX_PAGE),
     db: Session = Depends(get_db),
     current_user: User = Depends(get_ui_user),
     app_settings: Settings = Depends(get_app_settings),
@@ -1801,7 +1802,7 @@ def create_supplier_submit(
 @router.get("/suppliers/{supplier_id}/edit", response_class=HTMLResponse)
 def edit_supplier_drawer(
     request: Request,
-    supplier_id: int,
+    supplier_id: int = ApiPath(..., ge=1, le=MAX_SQLITE_INT),
     db: Session = Depends(get_db),
     _current_user: User = Depends(get_ui_user),
 ) -> HTMLResponse:
@@ -1839,7 +1840,7 @@ def edit_supplier_drawer(
 @router.post("/suppliers/{supplier_id}/edit", response_class=HTMLResponse)
 def edit_supplier_submit(
     request: Request,
-    supplier_id: int,
+    supplier_id: int = ApiPath(..., ge=1, le=MAX_SQLITE_INT),
     name: str = Form(default=""),
     contact_name: str = Form(default=""),
     phone: str = Form(default=""),
@@ -1908,7 +1909,7 @@ def edit_supplier_submit(
 @router.post("/suppliers/{supplier_id}/delete", response_class=HTMLResponse)
 def delete_supplier_submit(
     request: Request,
-    supplier_id: int,
+    supplier_id: int = ApiPath(..., ge=1, le=MAX_SQLITE_INT),
     soft: bool = Query(default=False),
     db: Session = Depends(get_db),
     current_user: User = Depends(get_ui_user),
@@ -2260,7 +2261,7 @@ def create_user_submit(
 @router.get("/settings/users/{target_user_id}/edit", response_class=HTMLResponse)
 def edit_user_drawer(
     request: Request,
-    target_user_id: int,
+    target_user_id: int = ApiPath(..., ge=1, le=MAX_SQLITE_INT),
     db: Session = Depends(get_db),
     current_user: User = Depends(get_ui_user),
 ) -> HTMLResponse:
@@ -2296,7 +2297,7 @@ def edit_user_drawer(
 @router.post("/settings/users/{target_user_id}/edit", response_class=HTMLResponse)
 def edit_user_submit(
     request: Request,
-    target_user_id: int,
+    target_user_id: int = ApiPath(..., ge=1, le=MAX_SQLITE_INT),
     full_name: str = Form(default=""),
     role: str = Form(default="pharmacist"),
     is_active: str | None = Form(default=None),

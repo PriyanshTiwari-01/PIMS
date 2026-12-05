@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session
 
 from app.core.dates import parse_iso_date
 from app.core.exceptions import ValidationDomainError
+from app.core.limits import MAX_QUANTITY
 from app.models import Batch, Medicine, StockMovement, Supplier, User
 from app.schemas.data import CsvImportResponse, CsvRowError, DuplicateBatchPolicy
 from app.services.audit_helper import record_audit
@@ -289,13 +290,13 @@ def import_inventory_csv(
                 if sku and len(sku) > 64:
                     raise ValueError("'sku' exceeds 64 characters.")
                 supplier_name = row.get("supplier") or None
-                if supplier_name and len(supplier_name) > 160:
-                    raise ValueError("'supplier' exceeds 160 characters.")
+                if supplier_name and len(supplier_name) > 150:
+                    raise ValueError("'supplier' exceeds 150 characters.")
 
                 reorder_raw = row.get("reorder_level", "")
                 reorder_level = int(reorder_raw) if reorder_raw else 10
-                if reorder_level < 0:
-                    raise ValueError("reorder_level must be >= 0.")
+                if reorder_level < 0 or reorder_level > MAX_QUANTITY:
+                    raise ValueError(f"reorder_level must be between 0 and {MAX_QUANTITY}.")
 
                 is_active = _parse_bool(row.get("is_active", ""), default=True)
 
@@ -322,8 +323,8 @@ def import_inventory_csv(
 
                 if qty_raw:
                     quantity = int(qty_raw)
-                    if quantity < 0:
-                        raise ValueError("quantity must be >= 0.")
+                    if quantity < 0 or quantity > MAX_QUANTITY:
+                        raise ValueError(f"quantity must be between 0 and {MAX_QUANTITY}.")
                 else:
                     quantity = 0
 

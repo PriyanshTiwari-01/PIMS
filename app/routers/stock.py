@@ -4,10 +4,11 @@ from __future__ import annotations
 
 from datetime import date
 
-from fastapi import APIRouter, Depends, Query, status
+from fastapi import APIRouter, Depends, Path, Query, status
 from sqlalchemy.orm import Session
 
 from app.core.exceptions import NotFoundError
+from app.core.limits import MAX_PAGE, MAX_SQLITE_INT
 from app.database import get_db
 from app.dependencies import get_client_ip, require_staff
 from app.models import Batch, Medicine, User
@@ -28,15 +29,15 @@ router = APIRouter(tags=["stock"])
 
 @router.get("/api/stock/movements", response_model=PaginatedResponse[StockMovementResponse])
 def list_movements(
-    medicine_id: int | None = Query(default=None, ge=1),
-    batch_id: int | None = Query(default=None, ge=1),
-    user_id: int | None = Query(default=None, ge=1),
+    medicine_id: int | None = Query(default=None, ge=1, le=MAX_SQLITE_INT),
+    batch_id: int | None = Query(default=None, ge=1, le=MAX_SQLITE_INT),
+    user_id: int | None = Query(default=None, ge=1, le=MAX_SQLITE_INT),
     movement_type: MovementType | None = Query(default=None),
     q: str | None = Query(default=None, description="Search medicine, batch, reason, reference, or user"),
     date_from: date | None = Query(default=None),
     date_to: date | None = Query(default=None),
     sort_dir: SortDirection = Query(default="desc"),
-    page: int = Query(default=1, ge=1),
+    page: int = Query(default=1, ge=1, le=MAX_PAGE),
     page_size: int = Query(default=20, ge=1, le=100),
     db: Session = Depends(get_db),
     _user: User = Depends(require_staff),
@@ -59,7 +60,7 @@ def list_movements(
 
 @router.get("/api/stock/movements/{movement_id}", response_model=StockMovementResponse)
 def get_movement(
-    movement_id: int,
+    movement_id: int = Path(..., ge=1, le=MAX_SQLITE_INT),
     db: Session = Depends(get_db),
     _user: User = Depends(require_staff),
 ) -> StockMovementResponse:
@@ -112,8 +113,8 @@ def dispense_stock(
     status_code=status.HTTP_201_CREATED,
 )
 def adjust_batch_stock(
-    batch_id: int,
     payload: StockAdjustRequest,
+    batch_id: int = Path(..., ge=1, le=MAX_SQLITE_INT),
     db: Session = Depends(get_db),
     current_user: User = Depends(require_staff),
     client_ip: str = Depends(get_client_ip),
@@ -133,9 +134,9 @@ def adjust_batch_stock(
     response_model=PaginatedResponse[StockMovementResponse],
 )
 def list_batch_movements(
-    batch_id: int,
+    batch_id: int = Path(..., ge=1, le=MAX_SQLITE_INT),
     sort_dir: SortDirection = Query(default="desc"),
-    page: int = Query(default=1, ge=1),
+    page: int = Query(default=1, ge=1, le=MAX_PAGE),
     page_size: int = Query(default=20, ge=1, le=100),
     db: Session = Depends(get_db),
     _user: User = Depends(require_staff),
@@ -153,9 +154,9 @@ def list_batch_movements(
     response_model=PaginatedResponse[StockMovementResponse],
 )
 def list_medicine_movements(
-    medicine_id: int,
+    medicine_id: int = Path(..., ge=1, le=MAX_SQLITE_INT),
     sort_dir: SortDirection = Query(default="desc"),
-    page: int = Query(default=1, ge=1),
+    page: int = Query(default=1, ge=1, le=MAX_PAGE),
     page_size: int = Query(default=20, ge=1, le=100),
     db: Session = Depends(get_db),
     _user: User = Depends(require_staff),

@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, Query, Response, status
+from fastapi import APIRouter, Depends, Path, Query, Response, status
 from sqlalchemy.orm import Session
+
+from app.core.limits import MAX_PAGE, MAX_SQLITE_INT
 
 from app.database import get_db
 from app.dependencies import get_client_ip, require_admin, require_staff
@@ -23,7 +25,7 @@ router = APIRouter(prefix="/api/suppliers", tags=["suppliers"])
 def list_suppliers(
     q: str | None = Query(default=None),
     active_only: bool | None = Query(default=True),
-    page: int = Query(default=1, ge=1),
+    page: int = Query(default=1, ge=1, le=MAX_PAGE),
     page_size: int = Query(default=20, ge=1, le=100),
     db: Session = Depends(get_db),
     _user: User = Depends(require_staff),
@@ -36,7 +38,7 @@ def list_suppliers(
 
 @router.get("/{supplier_id}", response_model=SupplierResponse)
 def get_supplier(
-    supplier_id: int,
+    supplier_id: int = Path(..., ge=1, le=MAX_SQLITE_INT),
     db: Session = Depends(get_db),
     _user: User = Depends(require_staff),
 ) -> SupplierResponse:
@@ -59,8 +61,8 @@ def create_supplier(
 
 @router.patch("/{supplier_id}", response_model=SupplierResponse)
 def update_supplier(
-    supplier_id: int,
     payload: SupplierUpdateRequest,
+    supplier_id: int = Path(..., ge=1, le=MAX_SQLITE_INT),
     db: Session = Depends(get_db),
     current_user: User = Depends(require_staff),
     client_ip: str = Depends(get_client_ip),
@@ -77,7 +79,7 @@ def update_supplier(
 
 @router.delete("/{supplier_id}", status_code=status.HTTP_204_NO_CONTENT)
 def delete_supplier(
-    supplier_id: int,
+    supplier_id: int = Path(..., ge=1, le=MAX_SQLITE_INT),
     soft: bool = Query(default=False),
     db: Session = Depends(get_db),
     current_admin: User = Depends(require_admin),

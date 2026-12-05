@@ -7,6 +7,8 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from app.core.limits import MAX_QUANTITY, MAX_SQLITE_INT
+
 MovementType = Literal["in", "out", "adjust"]
 
 
@@ -27,9 +29,9 @@ def _clean_reference(value: str | None) -> str | None:
 class StockMovementCreateRequest(BaseModel):
     """Payload for recording an explicit stock movement ('in', 'out', or 'adjust') on a batch."""
 
-    batch_id: int = Field(ge=1)
+    batch_id: int = Field(ge=1, le=MAX_SQLITE_INT)
     movement_type: MovementType
-    quantity_delta: int
+    quantity_delta: int = Field(ge=-MAX_QUANTITY, le=MAX_QUANTITY)
     reason: str = Field(min_length=1, max_length=255)
     reference: str | None = Field(default=None, max_length=100)
     allow_expired: bool = False
@@ -58,8 +60,8 @@ class StockMovementCreateRequest(BaseModel):
 class StockAdjustRequest(BaseModel):
     """Payload for adjusting batch stock either by signed delta or by physical count."""
 
-    quantity_delta: int | None = None
-    new_quantity: int | None = Field(default=None, ge=0)
+    quantity_delta: int | None = Field(default=None, ge=-MAX_QUANTITY, le=MAX_QUANTITY)
+    new_quantity: int | None = Field(default=None, ge=0, le=MAX_QUANTITY)
     reason: str = Field(min_length=1, max_length=255)
     reference: str | None = Field(default=None, max_length=100)
 
@@ -87,9 +89,9 @@ class StockAdjustRequest(BaseModel):
 class StockDispenseRequest(BaseModel):
     """Payload for dispensing stock from a specific batch or automatically via FEFO."""
 
-    medicine_id: int | None = Field(default=None, ge=1)
-    batch_id: int | None = Field(default=None, ge=1)
-    quantity: int = Field(ge=1)
+    medicine_id: int | None = Field(default=None, ge=1, le=MAX_SQLITE_INT)
+    batch_id: int | None = Field(default=None, ge=1, le=MAX_SQLITE_INT)
+    quantity: int = Field(ge=1, le=MAX_QUANTITY)
     reason: str = Field(default="Dispensed", min_length=1, max_length=255)
     reference: str | None = Field(default=None, max_length=100)
     allow_expired: bool = False

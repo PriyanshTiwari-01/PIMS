@@ -7,6 +7,8 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+from app.core.limits import MAX_QUANTITY, MAX_SQLITE_INT, MAX_TEXT_LENGTH
+
 MedicineSortField = Literal[
     "name",
     "form",
@@ -41,9 +43,9 @@ class MedicineCreateRequest(BaseModel):
     form: str = Field(min_length=1, max_length=60)
     strength: str | None = Field(default=None, max_length=60)
     sku: str | None = Field(default=None, max_length=64)
-    supplier_id: int | None = Field(default=None, ge=1)
-    reorder_level: int = Field(default=10, ge=0)
-    notes: str | None = None
+    supplier_id: int | None = Field(default=None, ge=1, le=MAX_SQLITE_INT)
+    reorder_level: int = Field(default=10, ge=0, le=MAX_QUANTITY)
+    notes: str | None = Field(default=None, max_length=MAX_TEXT_LENGTH)
     is_active: bool = True
 
     @field_validator("name")
@@ -70,9 +72,9 @@ class MedicineUpdateRequest(BaseModel):
     form: str | None = Field(default=None, min_length=1, max_length=60)
     strength: str | None = Field(default=None, max_length=60)
     sku: str | None = Field(default=None, max_length=64)
-    supplier_id: int | None = Field(default=None, ge=1)
-    reorder_level: int | None = Field(default=None, ge=0)
-    notes: str | None = None
+    supplier_id: int | None = Field(default=None, ge=1, le=MAX_SQLITE_INT)
+    reorder_level: int | None = Field(default=None, ge=0, le=MAX_QUANTITY)
+    notes: str | None = Field(default=None, max_length=MAX_TEXT_LENGTH)
     is_active: bool | None = None
 
     @field_validator("name")

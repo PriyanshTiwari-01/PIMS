@@ -6,6 +6,8 @@ from datetime import datetime
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+from app.core.limits import MAX_TEXT_LENGTH
+
 
 def _clean_optional_str(value: str | None) -> str | None:
     if value is None:
@@ -28,8 +30,8 @@ class SupplierCreateRequest(BaseModel):
     contact_name: str | None = Field(default=None, max_length=120)
     phone: str | None = Field(default=None, max_length=40)
     email: str | None = Field(default=None, max_length=150)
-    address: str | None = None
-    notes: str | None = None
+    address: str | None = Field(default=None, max_length=MAX_TEXT_LENGTH)
+    notes: str | None = Field(default=None, max_length=MAX_TEXT_LENGTH)
     is_active: bool = True
 
     @field_validator("name")
@@ -50,8 +52,8 @@ class SupplierUpdateRequest(BaseModel):
     contact_name: str | None = Field(default=None, max_length=120)
     phone: str | None = Field(default=None, max_length=40)
     email: str | None = Field(default=None, max_length=150)
-    address: str | None = None
-    notes: str | None = None
+    address: str | None = Field(default=None, max_length=MAX_TEXT_LENGTH)
+    notes: str | None = Field(default=None, max_length=MAX_TEXT_LENGTH)
     is_active: bool | None = None
 
     @field_validator("name")

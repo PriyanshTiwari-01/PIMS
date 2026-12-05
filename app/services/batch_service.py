@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session
 
 from app.core.dates import classify_expiry, expiry_window_bounds
 from app.core.exceptions import ConflictError, NotFoundError, ValidationDomainError
+from app.core.limits import MAX_PAGE
 from app.core.search import LIKE_ESCAPE_CHAR, build_ilike_pattern
 from app.models import Batch, Medicine, StockMovement, Supplier, User
 from app.schemas.batch import BatchCreateRequest, BatchResponse, BatchUpdateRequest
@@ -100,8 +101,8 @@ def list_batches(
     reference_date: date | None = None,
 ) -> PaginatedResponse[BatchResponse]:
     """List batches with FEFO default ordering, expiry bucket filters, and pagination."""
-    if page < 1:
-        raise ValidationDomainError("Page must be >= 1.")
+    if page < 1 or page > MAX_PAGE:
+        raise ValidationDomainError(f"Page must be between 1 and {MAX_PAGE}.")
     if page_size < 1 or page_size > 100:
         raise ValidationDomainError("Page size must be between 1 and 100.")
     if sort_dir not in ("asc", "desc"):

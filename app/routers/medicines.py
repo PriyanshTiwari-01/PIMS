@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, Query, Response, status
+from fastapi import APIRouter, Depends, Path, Query, Response, status
 from sqlalchemy.orm import Session
+
+from app.core.limits import MAX_PAGE, MAX_SQLITE_INT
 
 from app.database import get_db
 from app.dependencies import get_client_ip, require_admin, require_staff
@@ -25,12 +27,12 @@ router = APIRouter(prefix="/api/medicines", tags=["medicines"])
 def list_medicines(
     q: str | None = Query(default=None, description="Search name, generic, SKU, form, strength, or supplier"),
     form: str | None = Query(default=None, description="Filter by dosage form"),
-    supplier_id: int | None = Query(default=None, ge=1),
+    supplier_id: int | None = Query(default=None, ge=1, le=MAX_SQLITE_INT),
     active_only: bool | None = Query(default=True, description="True=active, False=inactive, null=all"),
     low_stock_only: bool = Query(default=False),
     sort_by: MedicineSortField = Query(default="name"),
     sort_dir: SortDirection = Query(default="asc"),
-    page: int = Query(default=1, ge=1),
+    page: int = Query(default=1, ge=1, le=MAX_PAGE),
     page_size: int = Query(default=20, ge=1, le=100),
     db: Session = Depends(get_db),
     _user: User = Depends(require_staff),
@@ -52,7 +54,7 @@ def list_medicines(
 
 @router.get("/{medicine_id}", response_model=MedicineResponse)
 def get_medicine(
-    medicine_id: int,
+    medicine_id: int = Path(..., ge=1, le=MAX_SQLITE_INT),
     db: Session = Depends(get_db),
     _user: User = Depends(require_staff),
 ) -> MedicineResponse:
@@ -75,8 +77,8 @@ def create_medicine(
 
 @router.patch("/{medicine_id}", response_model=MedicineResponse)
 def update_medicine(
-    medicine_id: int,
     payload: MedicineUpdateRequest,
+    medicine_id: int = Path(..., ge=1, le=MAX_SQLITE_INT),
     db: Session = Depends(get_db),
     current_user: User = Depends(require_staff),
     client_ip: str = Depends(get_client_ip),
@@ -93,7 +95,7 @@ def update_medicine(
 
 @router.delete("/{medicine_id}", status_code=status.HTTP_204_NO_CONTENT)
 def delete_medicine(
-    medicine_id: int,
+    medicine_id: int = Path(..., ge=1, le=MAX_SQLITE_INT),
     soft: bool = Query(default=False, description="Deactivate instead of deleting"),
     db: Session = Depends(get_db),
     current_admin: User = Depends(require_admin),

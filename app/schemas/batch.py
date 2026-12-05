@@ -9,6 +9,7 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from app.core.dates import ExpiryStatus, parse_iso_date
+from app.core.limits import MAX_QUANTITY, MAX_SQLITE_INT
 
 BatchSortField = Literal[
     "expiry_date",
@@ -31,13 +32,13 @@ ExpiryFilter = Literal[
 class BatchCreateRequest(BaseModel):
     """Payload for registering a new medicine batch with ISO dates."""
 
-    medicine_id: int = Field(ge=1)
-    supplier_id: int | None = Field(default=None, ge=1)
+    medicine_id: int = Field(ge=1, le=MAX_SQLITE_INT)
+    supplier_id: int | None = Field(default=None, ge=1, le=MAX_SQLITE_INT)
     batch_no: str = Field(min_length=1, max_length=80)
     mfg_date: date | None = None
     expiry_date: date
     unit_price: Decimal = Field(default=Decimal("0.00"), ge=Decimal("0.00"), max_digits=10, decimal_places=2)
-    initial_quantity: int = Field(default=0, ge=0)
+    initial_quantity: int = Field(default=0, ge=0, le=MAX_QUANTITY)
     reason: str = Field(default="Initial batch receipt", min_length=1, max_length=255)
     reference: str | None = Field(default=None, max_length=100)
 
@@ -93,7 +94,7 @@ class BatchUpdateRequest(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    supplier_id: int | None = Field(default=None, ge=1)
+    supplier_id: int | None = Field(default=None, ge=1, le=MAX_SQLITE_INT)
     batch_no: str | None = Field(default=None, min_length=1, max_length=80)
     mfg_date: date | None = None
     expiry_date: date | None = None

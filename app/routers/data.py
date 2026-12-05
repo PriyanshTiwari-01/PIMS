@@ -9,6 +9,7 @@ from fastapi import APIRouter, Depends, File, Query, Response, UploadFile
 from sqlalchemy.orm import Session
 
 from app.core.exceptions import ValidationDomainError
+from app.core.limits import MAX_SQLITE_INT
 from app.database import get_db
 from app.dependencies import get_client_ip, require_admin, require_staff
 from app.models import User
@@ -29,8 +30,8 @@ def export_csv(
     scope: ExportScope = Query(default="inventory"),
     include_empty_medicines: bool = Query(default=True),
     active_only: bool | None = Query(default=None),
-    medicine_id: int | None = Query(default=None, ge=1),
-    batch_id: int | None = Query(default=None, ge=1),
+    medicine_id: int | None = Query(default=None, ge=1, le=MAX_SQLITE_INT),
+    batch_id: int | None = Query(default=None, ge=1, le=MAX_SQLITE_INT),
     db: Session = Depends(get_db),
     _user: User = Depends(require_staff),
 ) -> Response:
