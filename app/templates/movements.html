@@ -105,12 +105,6 @@
   </div>
 </form>
 
-{% if filter_error %}
-  <div class="banner banner-danger" role="alert">
-    <span>{{ filter_error }}</span>
-  </div>
-{% endif %}
-
 <div id="movements-table-region">
   {% include "partials/movements_table.html" %}
 </div>

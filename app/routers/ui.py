@@ -921,7 +921,7 @@ def adjust_batch_from_drawer(
             actor=current_user,
             ip_address=client_ip,
         )
-    except (ValueError, ValidationError, NotFoundError, ValidationDomainError) as exc:
+    except (ValueError, ValidationError, NotFoundError, ConflictError, ValidationDomainError) as exc:
         err_msg = _extract_validation_message(exc) if isinstance(exc, ValidationError) else str(exc)
         medicine = medicine_service.get_medicine(db, medicine_id)
         batches = batch_service.list_medicine_batches(db, medicine_id=medicine_id, page_size=100).items
@@ -1421,6 +1421,7 @@ def movements_page(
         page=page,
     )
     table_ctx = _load_movements_table_data(db, filters)
+    table_ctx["filter_error"] = filter_error
     table_ctx["oob_swap"] = False
 
     if _is_htmx(request):
@@ -1430,7 +1431,6 @@ def movements_page(
     ctx = _base_context(request, db, current_user, app_settings, active_nav="movements")
     ctx.update(table_ctx)
     ctx["medicines"] = medicines
-    ctx["filter_error"] = filter_error
     return templates.TemplateResponse(request, "movements.html", ctx)
 
 
@@ -2331,7 +2331,7 @@ def edit_user_submit(
         updated = auth_service.update_user(
             db, user_id=target_user_id, payload=payload, actor=current_user, ip_address=client_ip
         )
-    except (ValueError, ValidationError, NotFoundError, ValidationDomainError) as exc:
+    except (ValueError, ValidationError, NotFoundError, ConflictError, ValidationDomainError) as exc:
         err_msg = _extract_validation_message(exc) if isinstance(exc, ValidationError) else str(exc)
         return templates.TemplateResponse(
             request,

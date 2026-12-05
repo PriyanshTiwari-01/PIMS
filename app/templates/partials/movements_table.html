@@ -1,4 +1,9 @@
 {% if oob_swap %}<div id="movements-table-region" hx-swap-oob="innerHTML">{% endif %}
+{% if filter_error %}
+  <div class="banner banner-danger" role="alert">
+    <span>{{ filter_error }}</span>
+  </div>
+{% endif %}
 <div class="table-card">
   <div class="table-toolbar">
     <span>
