@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session
 
 from app.core.dates import ExpiryStatus, classify_expiry, expiry_window_bounds
 from app.core.exceptions import ValidationDomainError
+from app.core.search import LIKE_ESCAPE_CHAR, build_ilike_pattern
 from app.models import Batch, Medicine, StockMovement, Supplier
 from app.schemas.alerts import (
     AlertsOverviewResponse,
@@ -78,13 +79,13 @@ def get_low_stock_alerts(
     )
 
     if q is not None and q.strip():
-        term = f"%{q.strip()}%"
+        term = build_ilike_pattern(q)
         stmt = stmt.where(
             or_(
-                Medicine.name.ilike(term),
-                Medicine.generic_name.ilike(term),
-                Medicine.sku.ilike(term),
-                Supplier.name.ilike(term),
+                Medicine.name.ilike(term, escape=LIKE_ESCAPE_CHAR),
+                Medicine.generic_name.ilike(term, escape=LIKE_ESCAPE_CHAR),
+                Medicine.sku.ilike(term, escape=LIKE_ESCAPE_CHAR),
+                Supplier.name.ilike(term, escape=LIKE_ESCAPE_CHAR),
             )
         )
 
@@ -164,13 +165,13 @@ def get_expiry_alerts(
     if max_date is not None:
         stmt = stmt.where(Batch.expiry_date <= max_date)
     if q is not None and q.strip():
-        term = f"%{q.strip()}%"
+        term = build_ilike_pattern(q)
         stmt = stmt.where(
             or_(
-                Batch.batch_no.ilike(term),
-                Medicine.name.ilike(term),
-                Medicine.sku.ilike(term),
-                Supplier.name.ilike(term),
+                Batch.batch_no.ilike(term, escape=LIKE_ESCAPE_CHAR),
+                Medicine.name.ilike(term, escape=LIKE_ESCAPE_CHAR),
+                Medicine.sku.ilike(term, escape=LIKE_ESCAPE_CHAR),
+                Supplier.name.ilike(term, escape=LIKE_ESCAPE_CHAR),
             )
         )
 

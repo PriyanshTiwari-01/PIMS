@@ -8,6 +8,7 @@ from sqlalchemy import case, func, or_, select
 from sqlalchemy.orm import Session
 
 from app.core.exceptions import ConflictError, NotFoundError, ValidationDomainError
+from app.core.search import LIKE_ESCAPE_CHAR, build_ilike_pattern
 from app.models import Batch, Medicine, StockMovement, Supplier, User
 from app.schemas.common import PaginatedResponse
 from app.schemas.medicine import (
@@ -123,15 +124,15 @@ def list_medicines(
     stmt, total_qty, earliest_expiry = _build_medicine_base_query()
 
     if q is not None and q.strip():
-        term = f"%{q.strip()}%"
+        term = build_ilike_pattern(q)
         stmt = stmt.where(
             or_(
-                Medicine.name.ilike(term),
-                Medicine.generic_name.ilike(term),
-                Medicine.sku.ilike(term),
-                Medicine.form.ilike(term),
-                Medicine.strength.ilike(term),
-                Supplier.name.ilike(term),
+                Medicine.name.ilike(term, escape=LIKE_ESCAPE_CHAR),
+                Medicine.generic_name.ilike(term, escape=LIKE_ESCAPE_CHAR),
+                Medicine.sku.ilike(term, escape=LIKE_ESCAPE_CHAR),
+                Medicine.form.ilike(term, escape=LIKE_ESCAPE_CHAR),
+                Medicine.strength.ilike(term, escape=LIKE_ESCAPE_CHAR),
+                Supplier.name.ilike(term, escape=LIKE_ESCAPE_CHAR),
             )
         )
 

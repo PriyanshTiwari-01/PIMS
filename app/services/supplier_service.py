@@ -8,6 +8,7 @@ from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from app.core.exceptions import ConflictError, NotFoundError, ValidationDomainError
+from app.core.search import LIKE_ESCAPE_CHAR, build_ilike_pattern
 from app.models import Batch, Medicine, Supplier, User
 from app.schemas.common import PaginatedResponse
 from app.schemas.supplier import (
@@ -96,14 +97,14 @@ def list_suppliers(
         stmt = stmt.where(Supplier.is_active.is_(active_only))
 
     if q is not None and q.strip():
-        term = f"%{q.strip()}%"
+        term = build_ilike_pattern(q)
         stmt = stmt.where(
             or_(
-                Supplier.name.ilike(term),
-                Supplier.contact_name.ilike(term),
-                Supplier.phone.ilike(term),
-                Supplier.email.ilike(term),
-                Supplier.address.ilike(term),
+                Supplier.name.ilike(term, escape=LIKE_ESCAPE_CHAR),
+                Supplier.contact_name.ilike(term, escape=LIKE_ESCAPE_CHAR),
+                Supplier.phone.ilike(term, escape=LIKE_ESCAPE_CHAR),
+                Supplier.email.ilike(term, escape=LIKE_ESCAPE_CHAR),
+                Supplier.address.ilike(term, escape=LIKE_ESCAPE_CHAR),
             )
         )
 

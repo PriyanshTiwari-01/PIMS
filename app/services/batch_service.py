@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session
 
 from app.core.dates import classify_expiry, expiry_window_bounds
 from app.core.exceptions import ConflictError, NotFoundError, ValidationDomainError
+from app.core.search import LIKE_ESCAPE_CHAR, build_ilike_pattern
 from app.models import Batch, Medicine, StockMovement, Supplier, User
 from app.schemas.batch import BatchCreateRequest, BatchResponse, BatchUpdateRequest
 from app.schemas.common import PaginatedResponse
@@ -115,12 +116,12 @@ def list_batches(
         stmt = stmt.where(Batch.supplier_id == supplier_id)
 
     if q is not None and q.strip():
-        term = f"%{q.strip()}%"
+        term = build_ilike_pattern(q)
         stmt = stmt.where(
             or_(
-                Batch.batch_no.ilike(term),
-                Medicine.name.ilike(term),
-                Medicine.sku.ilike(term),
+                Batch.batch_no.ilike(term, escape=LIKE_ESCAPE_CHAR),
+                Medicine.name.ilike(term, escape=LIKE_ESCAPE_CHAR),
+                Medicine.sku.ilike(term, escape=LIKE_ESCAPE_CHAR),
             )
         )
 

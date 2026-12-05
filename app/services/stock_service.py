@@ -9,6 +9,7 @@ from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from app.core.exceptions import ConflictError, NotFoundError, ValidationDomainError
+from app.core.search import LIKE_ESCAPE_CHAR, build_ilike_pattern
 from app.models import Batch, Medicine, StockMovement, User
 from app.schemas.common import PaginatedResponse
 from app.schemas.stock import (
@@ -103,14 +104,14 @@ def list_movements(
         end_dt = datetime.combine(date_to, time.max, tzinfo=timezone.utc)
         stmt = stmt.where(StockMovement.created_at <= end_dt)
     if q is not None and q.strip():
-        term = f"%{q.strip()}%"
+        term = build_ilike_pattern(q)
         stmt = stmt.where(
             or_(
-                Medicine.name.ilike(term),
-                Batch.batch_no.ilike(term),
-                StockMovement.reason.ilike(term),
-                StockMovement.reference.ilike(term),
-                User.username.ilike(term),
+                Medicine.name.ilike(term, escape=LIKE_ESCAPE_CHAR),
+                Batch.batch_no.ilike(term, escape=LIKE_ESCAPE_CHAR),
+                StockMovement.reason.ilike(term, escape=LIKE_ESCAPE_CHAR),
+                StockMovement.reference.ilike(term, escape=LIKE_ESCAPE_CHAR),
+                User.username.ilike(term, escape=LIKE_ESCAPE_CHAR),
             )
         )
 
