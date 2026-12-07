@@ -15,7 +15,25 @@ PIMS is a local web application for managing clinic or small pharmacy stock. It 
 
 ## Screenshots
 
-<!-- SCREENSHOT_PLACEHOLDERS: Screenshots will be captured in docs/screenshots/ and linked here. -->
+### Dashboard (Light Theme)
+
+![PIMS Dashboard in light theme](docs/screenshots/dashboard.png)
+
+### Inventory
+
+![PIMS Medicine Inventory](docs/screenshots/inventory.png)
+
+### Stock & Expiry Alerts
+
+![PIMS Stock and Expiry Alerts](docs/screenshots/alerts.png)
+
+### Dark Theme
+
+![PIMS Dashboard in dark theme](docs/screenshots/dashboard-dark.png)
+
+### Mobile / Phone-Width View
+
+<img src="docs/screenshots/mobile-dashboard.png" alt="PIMS Dashboard at phone width" width="320">
 
 ## Tech Stack
 
