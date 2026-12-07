@@ -1,0 +1,222 @@
+{% extends "base.html" %}
+{% block title %}Settings{% endblock %}
+
+{% block content %}
+<div class="page-header">
+  <div>
+    <h1 class="page-title">Settings &amp; Administration</h1>
+    <p class="page-subtitle">Account security, CSV import/export, user access control, and legacy migration</p>
+  </div>
+</div>
+
+<div class="dashboard-grid">
+  <!-- Account & Appearance -->
+  <section class="card col-span-6" aria-label="Account and appearance">
+    <div class="card-header">
+      <div>
+        <h2 class="card-title">Your Account &amp; Display</h2>
+        <p class="card-subtitle">Signed-in session and color theme preference</p>
+      </div>
+      <span class="badge {% if current_user.role == 'admin' %}badge-accent{% else %}badge-neutral{% endif %}">
+        {{ current_user.role | capitalize }}
+      </span>
+    </div>
+    <div class="card-body">
+      <dl style="margin:0 0 16px;display:grid;grid-template-columns:140px 1fr;gap:10px 16px;font-size:0.875rem;">
+        <dt style="color:var(--text-muted);font-weight:600;">Username</dt>
+        <dd style="margin:0;"><code>@{{ current_user.username }}</code></dd>
+        <dt style="color:var(--text-muted);font-weight:600;">Display Name</dt>
+        <dd style="margin:0;">{{ current_user.full_name or "—" }}</dd>
+        <dt style="color:var(--text-muted);font-weight:600;">Password Status</dt>
+        <dd style="margin:0;">
+          {% if current_user.must_reset_password %}
+            <span class="badge badge-warning">Reset required</span>
+          {% else %}
+            <span class="badge badge-success">Up to date</span>
+          {% endif %}
+        </dd>
+      </dl>
+
+      <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;">
+        <button
+          type="button"
+          class="btn btn-primary"
+          hx-get="/account/password"
+          hx-target="#drawer-content"
+          hx-swap="innerHTML"
+        >
+          Change Password
+        </button>
+        <button type="button" class="btn btn-secondary" data-theme-toggle aria-pressed="false">
+          Switch to <span data-theme-label>Dark</span> Theme
+        </button>
+      </div>
+    </div>
+  </section>
+
+  <!-- CSV Export & Import -->
+  <section class="card col-span-6" aria-label="CSV export and import">
+    <div class="card-header">
+      <div>
+        <h2 class="card-title">CSV Data Export &amp; Import</h2>
+        <p class="card-subtitle">ISO-8601 dates and ledger-safe batch stock intake</p>
+      </div>
+    </div>
+    <div class="card-body">
+      <div style="display:flex;flex-wrap:wrap;gap:8px;margin-bottom:16px;">
+        <a href="/api/data/export/csv?scope=inventory" class="btn btn-secondary btn-sm">Export Inventory CSV</a>
+        <a href="/api/data/export/csv?scope=movements" class="btn btn-secondary btn-sm">Export Movements CSV</a>
+      </div>
+
+      <form
+        hx-post="/settings/import-csv"
+        hx-encoding="multipart/form-data"
+        hx-target="#csv-import-result"
+        hx-swap="innerHTML"
+      >
+        <div class="form-grid">
+          <div class="form-field is-full">
+            <label class="field-label" for="csv-file">Import Inventory CSV (UTF-8, YYYY-MM-DD dates)</label>
+            <input id="csv-file" name="file" type="file" accept=".csv,text/csv" class="input" style="padding-top:6px;" required>
+          </div>
+
+          <div class="form-field">
+            <label class="field-label" for="csv-dup-policy">Duplicate Batch Policy</label>
+            <select id="csv-dup-policy" name="on_duplicate_batch" class="select">
+              <option value="skip">Skip existing batch</option>
+              <option value="adjust">Adjust to CSV quantity</option>
+            </select>
+          </div>
+
+          <div class="form-field">
+            <span class="field-label" aria-hidden="true">&nbsp;</span>
+            <label class="checkbox-pill" for="csv-dry-run">
+              <input id="csv-dry-run" name="dry_run" type="checkbox" value="true">
+              <span>Dry run (validate only)</span>
+            </label>
+          </div>
+        </div>
+
+        <div style="margin-top:12px;display:flex;justify-content:flex-end;">
+          <button type="submit" class="btn btn-primary btn-sm">Run CSV Import</button>
+        </div>
+      </form>
+
+      <div id="csv-import-result" style="margin-top:12px;"></div>
+    </div>
+  </section>
+</div>
+
+{% if current_user.role == "admin" %}
+  <!-- User Accounts Management (Admin Only) -->
+  <section class="table-card" style="margin-bottom:var(--space-4);" aria-label="User accounts">
+    <div class="card-header">
+      <div>
+        <h2 class="card-title">User Accounts</h2>
+        <p class="card-subtitle">Manage pharmacy staff accounts, roles, and password reset status</p>
+      </div>
+      <button
+        type="button"
+        class="btn btn-primary btn-sm"
+        hx-get="/settings/users/new"
+        hx-target="#drawer-content"
+        hx-swap="innerHTML"
+      >
+        Add User
+      </button>
+    </div>
+
+    <div id="settings-users-region">
+      {% include "partials/settings_users_table.html" %}
+    </div>
+  </section>
+
+  <!-- Legacy Migration & Recent Audit Log -->
+  <div class="dashboard-grid">
+    <section class="card col-span-6" aria-label="Legacy database migration">
+      <div class="card-header">
+        <div>
+          <h2 class="card-title">Legacy inventory.db Migration</h2>
+          <p class="card-subtitle">Import old SQLite records, convert DD-MM-YYYY dates, and force password resets</p>
+        </div>
+      </div>
+      <div class="card-body">
+        <form
+          hx-post="/settings/migrate-legacy"
+          hx-encoding="multipart/form-data"
+          hx-target="#legacy-migration-result"
+          hx-swap="innerHTML"
+        >
+          <div class="form-grid">
+            <div class="form-field is-full">
+              <label class="field-label" for="legacy-db-file">Legacy SQLite File (inventory.db)</label>
+              <input id="legacy-db-file" name="file" type="file" accept=".db,.sqlite,.sqlite3" class="input" style="padding-top:6px;" required>
+            </div>
+
+            <div class="form-field is-full">
+              <label class="checkbox-pill" for="legacy-dry-run" style="width:fit-content;">
+                <input id="legacy-dry-run" name="dry_run" type="checkbox" value="true">
+                <span>Dry run (preview migration counts)</span>
+              </label>
+            </div>
+          </div>
+
+          <div style="margin-top:12px;display:flex;justify-content:flex-end;">
+            <button type="submit" class="btn btn-primary btn-sm">Migrate Legacy Database</button>
+          </div>
+        </form>
+
+        <div id="legacy-migration-result" style="margin-top:12px;"></div>
+      </div>
+    </section>
+
+    <section class="table-card col-span-6" aria-label="Recent audit events">
+      <div class="card-header">
+        <div>
+          <h2 class="card-title">Recent Audit Log</h2>
+          <p class="card-subtitle">Latest 15 security and catalog events</p>
+        </div>
+      </div>
+
+      {% if audit_logs %}
+        <div class="table-scroll">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Time (UTC)</th>
+                <th>Action</th>
+                <th>Entity</th>
+                <th>Actor</th>
+              </tr>
+            </thead>
+            <tbody>
+              {% for entry in audit_logs %}
+                <tr>
+                  <td class="cell-secondary tabular-nums" style="white-space:nowrap;">
+                    {{ entry.created_at.strftime("%Y-%m-%d %H:%M") }}
+                  </td>
+                  <td><code>{{ entry.action }}</code></td>
+                  <td class="cell-secondary">{{ entry.entity_type }}{% if entry.entity_id %} #{{ entry.entity_id }}{% endif %}</td>
+                  <td>{{ entry.username or "System" }}</td>
+                </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+      {% else %}
+        <div class="empty-state">
+          <h3 class="empty-title">No audit events recorded</h3>
+          <p class="empty-text">Security and inventory changes will appear here.</p>
+        </div>
+      {% endif %}
+    </section>
+  </div>
+{% else %}
+  <div class="banner banner-info" role="status">
+    <span>
+      <strong>Administrator tools hidden.</strong>
+      User account management, legacy database migration, and audit logs require an Administrator account.
+    </span>
+  </div>
+{% endif %}
+{% endblock %}

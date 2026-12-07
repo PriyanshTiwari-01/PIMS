@@ -1,0 +1,46 @@
+{% extends "base.html" %}
+{% block title %}About PIMS{% endblock %}
+
+{% block content %}
+<div class="page-header">
+  <div>
+    <h1 class="page-title">About PIMS</h1>
+    <p class="page-subtitle">Pharmacy Inventory Management System &middot; Version {{ app_version }}</p>
+  </div>
+</div>
+
+<div class="dashboard-grid">
+  <section class="card col-span-6">
+    <div class="card-header">
+      <h2 class="card-title">System Overview</h2>
+    </div>
+    <div class="card-body">
+      <p style="margin-top:0;">
+        PIMS is designed for calm, auditable clinic and pharmacy inventory operations. Stock quantities are tracked per batch with ISO-8601 manufacturing and expiry dates and an immutable stock movement ledger.
+      </p>
+      <ul style="padding-left:20px;margin:0;color:var(--text-secondary);">
+        <li>Batch-level FEFO (First-Expired, First-Out) tracking</li>
+        <li>Per-medicine reorder thresholds and expiry buckets (Expired, 30, 60, 90 days)</li>
+        <li>Ledger-backed stock receipts, dispensing, and physical count adjustments</li>
+        <li>Role-based access control for Administrators and Pharmacists</li>
+      </ul>
+    </div>
+  </section>
+
+  <section class="card col-span-6">
+    <div class="card-header">
+      <h2 class="card-title">Runtime &amp; Storage</h2>
+    </div>
+    <div class="card-body">
+      <dl style="margin:0;display:grid;grid-template-columns:160px 1fr;gap:10px 16px;font-size:0.875rem;">
+        <dt style="color:var(--text-muted);font-weight:600;">Application</dt>
+        <dd style="margin:0;">{{ app_title }} ({{ app_version }})</dd>
+        <dt style="color:var(--text-muted);font-weight:600;">Database Engine</dt>
+        <dd style="margin:0;">SQLite (WAL mode, Foreign Keys ON)</dd>
+        <dt style="color:var(--text-muted);font-weight:600;">Signed-in User</dt>
+        <dd style="margin:0;">{{ current_user.full_name or current_user.username }} ({{ current_user.role }})</dd>
+      </dl>
+    </div>
+  </section>
+</div>
+{% endblock %}

@@ -1,0 +1,181 @@
+{% if oob_swap %}<div id="suppliers-table-region" hx-swap-oob="innerHTML">{% endif %}
+<div class="table-card">
+  <div class="table-toolbar">
+    <span>
+      Showing <strong class="tabular-nums">{{ result.items | length }}</strong> of
+      <strong class="tabular-nums">{{ result.total }}</strong> suppliers
+      {% if filters.q %} matching &ldquo;{{ filters.q }}&rdquo;{% endif %}
+    </span>
+    {% if result.total_pages > 1 %}
+      <span class="tabular-nums">Page {{ result.page }} of {{ result.total_pages }}</span>
+    {% endif %}
+  </div>
+
+  {% if result.items %}
+    <div class="table-scroll">
+      <table class="data-table">
+        <thead>
+          <tr>
+            <th>Supplier</th>
+            <th>Primary Contact</th>
+            <th>Phone &amp; Email</th>
+            <th>Linked Catalog</th>
+            <th>Status</th>
+            <th style="text-align:right;">Actions</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for sup in result.items %}
+            <tr>
+              <td>
+                <div class="cell-primary">{{ sup.name }}</div>
+                {% if sup.address %}
+                  <div class="cell-secondary">{{ sup.address }}</div>
+                {% endif %}
+              </td>
+              <td>{{ sup.contact_name or "—" }}</td>
+              <td>
+                <div>{{ sup.phone or "—" }}</div>
+                {% if sup.email %}
+                  <div class="cell-secondary">{{ sup.email }}</div>
+                {% endif %}
+              </td>
+              <td class="tabular-nums">
+                <a href="/inventory?supplier_id={{ sup.id }}">
+                  {{ sup.medicine_count }} medicines &middot; {{ sup.batch_count }} batches
+                </a>
+              </td>
+              <td>
+                {% if sup.is_active %}
+                  <span class="badge badge-success">Active</span>
+                {% else %}
+                  <span class="badge badge-neutral">Inactive</span>
+                {% endif %}
+              </td>
+              <td style="text-align:right;">
+                <div class="row-actions">
+                  <button
+                    type="button"
+                    class="btn btn-sm btn-secondary"
+                    hx-get="/suppliers/{{ sup.id }}/edit"
+                    hx-target="#drawer-content"
+                    hx-swap="innerHTML"
+                  >
+                    Edit
+                  </button>
+                  {% if current_user.role == "admin" %}
+                    {% set can_hard_delete = (sup.medicine_count == 0 and sup.batch_count == 0) %}
+                    {% if can_hard_delete %}
+                      <button
+                        type="button"
+                        class="btn btn-sm btn-danger-outline"
+                        hx-post="/suppliers/{{ sup.id }}/delete"
+                        hx-target="#suppliers-table-region"
+                        hx-swap="innerHTML"
+                        hx-confirm="Permanently delete {{ sup.name }}?"
+                        data-confirm-title="Delete supplier"
+                        data-confirm-label="Delete"
+                        data-confirm-variant="danger"
+                      >
+                        Delete
+                      </button>
+                    {% elif sup.is_active %}
+                      <button
+                        type="button"
+                        class="btn btn-sm btn-danger-outline"
+                        hx-post="/suppliers/{{ sup.id }}/delete?soft=true"
+                        hx-target="#suppliers-table-region"
+                        hx-swap="innerHTML"
+                        hx-confirm="Deactivate {{ sup.name }}? Existing medicines and batches will keep their supplier history."
+                        data-confirm-title="Deactivate supplier"
+                        data-confirm-label="Deactivate"
+                        data-confirm-variant="danger"
+                      >
+                        Deactivate
+                      </button>
+                    {% endif %}
+                  {% endif %}
+                </div>
+              </td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+
+    {% if result.total_pages > 1 %}
+      <div class="pagination-bar">
+        <span class="tabular-nums">
+          Page {{ result.page }} of {{ result.total_pages }} ({{ result.total }} total)
+        </span>
+        <div class="pagination-controls">
+          <button
+            type="button"
+            class="page-btn"
+            {% if result.page <= 1 %}disabled{% endif %}
+            hx-get="/suppliers?q={{ filters.q | urlencode }}&active_only={{ filters.active_status }}&page={{ result.page - 1 }}"
+            hx-target="#suppliers-table-region"
+            hx-swap="innerHTML"
+            hx-push-url="true"
+          >
+            Previous
+          </button>
+
+          {% for p in range(1, result.total_pages + 1) %}
+            {% if p == 1 or p == result.total_pages or (p >= result.page - 2 and p <= result.page + 2) %}
+              <button
+                type="button"
+                class="page-btn {% if p == result.page %}is-active{% endif %}"
+                hx-get="/suppliers?q={{ filters.q | urlencode }}&active_only={{ filters.active_status }}&page={{ p }}"
+                hx-target="#suppliers-table-region"
+                hx-swap="innerHTML"
+                hx-push-url="true"
+                {% if p == result.page %}aria-current="page"{% endif %}
+              >
+                {{ p }}
+              </button>
+            {% endif %}
+          {% endfor %}
+
+          <button
+            type="button"
+            class="page-btn"
+            {% if result.page >= result.total_pages %}disabled{% endif %}
+            hx-get="/suppliers?q={{ filters.q | urlencode }}&active_only={{ filters.active_status }}&page={{ result.page + 1 }}"
+            hx-target="#suppliers-table-region"
+            hx-swap="innerHTML"
+            hx-push-url="true"
+          >
+            Next
+          </button>
+        </div>
+      </div>
+    {% endif %}
+  {% else %}
+    <div class="empty-state">
+      <span class="empty-icon" aria-hidden="true">
+        <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <path d="M14 18V6a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2v11a1 1 0 0 0 1 1h2"/>
+          <path d="M15 18H9"/>
+          <circle cx="17" cy="18" r="2"/>
+          <circle cx="7" cy="18" r="2"/>
+        </svg>
+      </span>
+      <h2 class="empty-title">No suppliers match these filters</h2>
+      <p class="empty-text">Clear your search or add a pharmaceutical supplier to link with medicines and batches.</p>
+      <div style="display:flex;gap:8px;margin-top:8px;">
+        <a href="/suppliers" class="btn btn-secondary">Clear filters</a>
+        <button
+          type="button"
+          class="btn btn-primary"
+          hx-get="/suppliers/new"
+          hx-target="#drawer-content"
+          hx-swap="innerHTML"
+        >
+          Add Supplier
+        </button>
+      </div>
+    </div>
+  {% endif %}
+</div>
+{% if oob_swap %}</div>{% endif %}

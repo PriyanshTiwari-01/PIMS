@@ -1,0 +1,124 @@
+/* PIMS Design Tokens — Calm Clinical Pharmacy Palette
+ * Light background #F6F7F4, surface #FFFFFF, text #14212B, primary teal #0F766E.
+ */
+
+@font-face {
+  font-family: "Inter";
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+  src: url("/static/fonts/inter-latin.woff2") format("woff2");
+}
+
+:root {
+  /* Typography */
+  --font-sans: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+
+  /* Light Theme Palette */
+  --bg-page: #F6F7F4;
+  --bg-surface: #FFFFFF;
+  --bg-subtle: #EFF1EC;
+  --bg-hover: #F2F4EF;
+  --bg-sidebar: #FFFFFF;
+  --bg-input: #FFFFFF;
+
+  --text-primary: #14212B;
+  --text-secondary: #42525E;
+  --text-muted: #667580;
+  --text-on-accent: #FFFFFF;
+
+  --accent: #0F766E;
+  --accent-hover: #0B5E57;
+  --accent-soft: #E6F4F1;
+  --accent-border: #99D5CD;
+  --accent-text: #0F766E;
+
+  --warning: #B45309;
+  --warning-soft: #FEF3C7;
+  --warning-border: #F59E0B;
+  --warning-text: #92400E;
+
+  --danger: #B42318;
+  --danger-soft: #FEE4E2;
+  --danger-border: #F97066;
+  --danger-text: #912018;
+
+  --success: #15803D;
+  --success-soft: #DCFCE7;
+  --success-border: #4ADE80;
+  --success-text: #166534;
+
+  --border: #E3E6E1;
+  --border-strong: #C9CFC6;
+
+  /* Elevation */
+  --shadow-xs: 0 1px 2px rgba(20, 33, 43, 0.04);
+  --shadow-sm: 0 1px 3px rgba(20, 33, 43, 0.06), 0 1px 2px rgba(20, 33, 43, 0.04);
+  --shadow-md: 0 8px 20px rgba(20, 33, 43, 0.08), 0 2px 6px rgba(20, 33, 43, 0.04);
+  --shadow-drawer: -8px 0 28px rgba(20, 33, 43, 0.12);
+  --backdrop: rgba(20, 33, 43, 0.42);
+
+  /* Spacing (8px grid) */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 16px;
+  --space-4: 24px;
+  --space-5: 32px;
+  --space-6: 40px;
+
+  /* Radii */
+  --radius-sm: 6px;
+  --radius-md: 10px;
+  --radius-lg: 12px;
+  --radius-pill: 999px;
+
+  /* Layout */
+  --sidebar-width: 248px;
+  --topbar-height: 64px;
+  --transition-fast: 150ms ease;
+}
+
+[data-theme="dark"] {
+  --bg-page: #0F172A;
+  --bg-surface: #1E293B;
+  --bg-subtle: #162032;
+  --bg-hover: #263449;
+  --bg-sidebar: #162032;
+  --bg-input: #0F172A;
+
+  --text-primary: #F1F5F9;
+  --text-secondary: #CBD5E1;
+  --text-muted: #94A3B8;
+  --text-on-accent: #FFFFFF;
+
+  --accent: #0F766E;
+  --accent-hover: #14968C;
+  --accent-soft: rgba(15, 118, 110, 0.24);
+  --accent-border: #115E59;
+  --accent-text: #5EEAD4;
+
+  --warning: #D97706;
+  --warning-soft: rgba(180, 83, 9, 0.22);
+  --warning-border: #B45309;
+  --warning-text: #FCD34D;
+
+  --danger: #DC2626;
+  --danger-soft: rgba(180, 35, 24, 0.24);
+  --danger-border: #B42318;
+  --danger-text: #FCA5A5;
+
+  --success: #16A34A;
+  --success-soft: rgba(21, 128, 61, 0.22);
+  --success-border: #15803D;
+  --success-text: #86EFAC;
+
+  --border: #334155;
+  --border-strong: #475569;
+
+  --shadow-xs: 0 1px 2px rgba(2, 6, 23, 0.25);
+  --shadow-sm: 0 1px 3px rgba(2, 6, 23, 0.35);
+  --shadow-md: 0 10px 24px rgba(2, 6, 23, 0.45);
+  --shadow-drawer: -8px 0 28px rgba(2, 6, 23, 0.55);
+  --backdrop: rgba(2, 6, 23, 0.65);
+}

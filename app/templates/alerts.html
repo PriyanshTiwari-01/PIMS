@@ -1,0 +1,79 @@
+{% extends "base.html" %}
+{% block title %}Stock Alerts{% endblock %}
+
+{% block content %}
+<div class="page-header">
+  <div>
+    <h1 class="page-title">Stock &amp; Expiry Alerts</h1>
+    <p class="page-subtitle">Monitor low-stock medicines and batches expiring within 90 days as of {{ overview.reference_date.isoformat() }}</p>
+  </div>
+  <div class="page-actions">
+    <a href="/inventory?low_stock_only=true" class="btn btn-secondary">Low Stock in Inventory</a>
+    <a href="/movements" class="btn btn-primary">Open Movements</a>
+  </div>
+</div>
+
+<form
+  id="alerts-filters"
+  class="filter-bar"
+  action="/alerts"
+  method="get"
+  hx-get="/alerts"
+  hx-target="#alerts-content-region"
+  hx-swap="innerHTML"
+  hx-push-url="true"
+  hx-trigger="change from:select, change from:input[type=checkbox], submit"
+>
+  <div class="filter-field is-grow">
+    <label class="field-label" for="alerts-q">Search alerts</label>
+    <input
+      id="alerts-q"
+      name="q"
+      type="search"
+      class="input"
+      value="{{ filters.q }}"
+      placeholder="Medicine name, generic, SKU, batch number, or supplier..."
+      hx-get="/alerts"
+      hx-target="#alerts-content-region"
+      hx-swap="innerHTML"
+      hx-push-url="true"
+      hx-include="#alerts-filters"
+      hx-trigger="keyup changed delay:300ms, search"
+    >
+  </div>
+
+  <div class="filter-field">
+    <label class="field-label" for="alerts-bucket">Expiry Window</label>
+    <select id="alerts-bucket" name="bucket" class="select">
+      <option value="all" {% if filters.bucket == 'all' %}selected{% endif %}>All expiring &amp; expired</option>
+      <option value="expired" {% if filters.bucket == 'expired' %}selected{% endif %}>Expired only</option>
+      <option value="expiring_30" {% if filters.bucket == 'expiring_30' %}selected{% endif %}>Expiring &le; 30 days</option>
+      <option value="expiring_60" {% if filters.bucket == 'expiring_60' %}selected{% endif %}>Expiring 31&ndash;60 days</option>
+      <option value="expiring_90" {% if filters.bucket == 'expiring_90' %}selected{% endif %}>Expiring 61&ndash;90 days</option>
+    </select>
+  </div>
+
+  <div class="filter-field" style="min-width:auto;">
+    <span class="field-label" aria-hidden="true">&nbsp;</span>
+    <label class="checkbox-pill" for="alerts-zero-stock">
+      <input
+        id="alerts-zero-stock"
+        name="include_zero_stock"
+        type="checkbox"
+        value="true"
+        {% if filters.include_zero_stock %}checked{% endif %}
+      >
+      <span>Include zero-stock batches</span>
+    </label>
+  </div>
+
+  <div class="filter-field" style="min-width:auto;">
+    <span class="field-label" aria-hidden="true">&nbsp;</span>
+    <a href="/alerts" class="btn btn-secondary">Reset</a>
+  </div>
+</form>
+
+<div id="alerts-content-region">
+  {% include "partials/alerts_content.html" %}
+</div>
+{% endblock %}

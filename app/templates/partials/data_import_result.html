@@ -1,0 +1,35 @@
+{% if error %}
+  <div class="banner banner-danger" role="alert">
+    <div>
+      <strong>{{ title }} failed.</strong> {{ error }}
+      {% if errors %}
+        <ul style="margin:6px 0 0;padding-left:18px;">
+          {% for err in errors[:10] %}
+            <li>Row {{ err.row_number }} ({{ err.field or "row" }}): {{ err.message }}</li>
+          {% endfor %}
+        </ul>
+      {% endif %}
+    </div>
+  </div>
+{% elif summary_items %}
+  <div class="banner banner-info" role="status">
+    <div>
+      <strong>{{ title }}{% if dry_run %} (Dry Run Preview){% endif %}:</strong>
+      <ul style="margin:6px 0 0;padding-left:18px;">
+        {% for item in summary_items %}
+          <li>{{ item }}</li>
+        {% endfor %}
+      </ul>
+      {% if errors %}
+        <div style="margin-top:8px;color:var(--warning-text);">
+          <strong>Notices / skipped rows ({{ errors | length }}):</strong>
+          <ul style="margin:4px 0 0;padding-left:18px;">
+            {% for err in errors[:10] %}
+              <li>{{ err.table }}{% if err.row_id %} #{{ err.row_id }}{% endif %}: {{ err.message }}</li>
+            {% endfor %}
+          </ul>
+        </div>
+      {% endif %}
+    </div>
+  </div>
+{% endif %}

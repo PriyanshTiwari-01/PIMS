@@ -1,0 +1,111 @@
+{% extends "base.html" %}
+{% block title %}Stock Movements{% endblock %}
+
+{% block content %}
+<div class="page-header">
+  <div>
+    <h1 class="page-title">Stock Movements Ledger</h1>
+    <p class="page-subtitle">Immutable history of receipts, FEFO dispensing, and physical count adjustments</p>
+  </div>
+  <div class="page-actions">
+    <a href="/api/data/export/csv?scope=movements" class="btn btn-secondary">Export CSV</a>
+    <button
+      type="button"
+      class="btn btn-secondary"
+      hx-get="/movements/adjust"
+      hx-target="#drawer-content"
+      hx-swap="innerHTML"
+    >
+      Adjust / Receive
+    </button>
+    <button
+      type="button"
+      class="btn btn-primary"
+      hx-get="/movements/dispense"
+      hx-target="#drawer-content"
+      hx-swap="innerHTML"
+    >
+      Dispense (FEFO)
+    </button>
+  </div>
+</div>
+
+<form
+  id="movements-filters"
+  class="filter-bar"
+  action="/movements"
+  method="get"
+  hx-get="/movements"
+  hx-target="#movements-table-region"
+  hx-swap="innerHTML"
+  hx-push-url="true"
+  hx-trigger="change from:select, change from:input[type=date], submit"
+>
+  <input type="hidden" name="page" value="1">
+
+  <div class="filter-field is-grow">
+    <label class="field-label" for="mv-q">Search</label>
+    <input
+      id="mv-q"
+      name="q"
+      type="search"
+      class="input"
+      value="{{ filters.q }}"
+      placeholder="Medicine, batch number, reason, reference, or user..."
+      hx-get="/movements"
+      hx-target="#movements-table-region"
+      hx-swap="innerHTML"
+      hx-push-url="true"
+      hx-include="#movements-filters"
+      hx-trigger="keyup changed delay:300ms, search"
+    >
+  </div>
+
+  <div class="filter-field">
+    <label class="field-label" for="mv-type">Movement Type</label>
+    <select id="mv-type" name="movement_type" class="select">
+      <option value="" {% if not filters.movement_type %}selected{% endif %}>All types</option>
+      <option value="in" {% if filters.movement_type == 'in' %}selected{% endif %}>Stock In</option>
+      <option value="out" {% if filters.movement_type == 'out' %}selected{% endif %}>Dispense (Out)</option>
+      <option value="adjust" {% if filters.movement_type == 'adjust' %}selected{% endif %}>Adjustment</option>
+    </select>
+  </div>
+
+  <div class="filter-field">
+    <label class="field-label" for="mv-medicine">Medicine</label>
+    <select id="mv-medicine" name="medicine_id" class="select">
+      <option value="">All medicines</option>
+      {% for med in medicines %}
+        <option value="{{ med.id }}" {% if filters.medicine_id == med.id %}selected{% endif %}>{{ med.name }}</option>
+      {% endfor %}
+    </select>
+  </div>
+
+  <div class="filter-field" style="min-width:138px;">
+    <label class="field-label" for="mv-from">From Date</label>
+    <input id="mv-from" name="date_from" type="date" class="input" value="{{ filters.date_from }}">
+  </div>
+
+  <div class="filter-field" style="min-width:138px;">
+    <label class="field-label" for="mv-to">To Date</label>
+    <input id="mv-to" name="date_to" type="date" class="input" value="{{ filters.date_to }}">
+  </div>
+
+  <div class="filter-field" style="min-width:130px;">
+    <label class="field-label" for="mv-sort">Order</label>
+    <select id="mv-sort" name="sort_dir" class="select">
+      <option value="desc" {% if filters.sort_dir == 'desc' %}selected{% endif %}>Newest first</option>
+      <option value="asc" {% if filters.sort_dir == 'asc' %}selected{% endif %}>Oldest first</option>
+    </select>
+  </div>
+
+  <div class="filter-field" style="min-width:auto;">
+    <span class="field-label" aria-hidden="true">&nbsp;</span>
+    <a href="/movements" class="btn btn-secondary">Reset</a>
+  </div>
+</form>
+
+<div id="movements-table-region">
+  {% include "partials/movements_table.html" %}
+</div>
+{% endblock %}

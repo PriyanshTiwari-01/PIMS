@@ -1,0 +1,74 @@
+<div class="drawer-header">
+  <h2 id="drawer-title" class="drawer-title">
+    {% if mode == "edit" %}Edit Supplier{% else %}Add Supplier{% endif %}
+  </h2>
+  <button type="button" class="icon-btn" data-drawer-close aria-label="Close drawer">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+      <line x1="18" y1="6" x2="6" y2="18"/>
+      <line x1="6" y1="6" x2="18" y2="18"/>
+    </svg>
+  </button>
+</div>
+
+<form
+  hx-post="{% if mode == 'edit' %}/suppliers/{{ supplier_id }}/edit{% else %}/suppliers{% endif %}"
+  hx-target="#drawer-content"
+  hx-swap="innerHTML"
+  style="display:flex;flex-direction:column;flex:1;min-height:0;"
+>
+  <div class="drawer-body">
+    {% if error %}
+      <div class="banner banner-danger" role="alert">
+        <span>{{ error }}</span>
+      </div>
+    {% endif %}
+
+    <div class="form-grid">
+      <div class="form-field is-full">
+        <label class="field-label" for="sup-name">Supplier Name *</label>
+        <input id="sup-name" name="name" type="text" class="input" value="{{ form_data.name }}" maxlength="150" required>
+      </div>
+
+      <div class="form-field">
+        <label class="field-label" for="sup-contact">Contact Person</label>
+        <input id="sup-contact" name="contact_name" type="text" class="input" value="{{ form_data.contact_name }}" maxlength="120" placeholder="e.g. R. Deshmukh">
+      </div>
+
+      <div class="form-field">
+        <label class="field-label" for="sup-phone">Phone</label>
+        <input id="sup-phone" name="phone" type="text" class="input" value="{{ form_data.phone }}" maxlength="40" placeholder="e.g. +1-555-0142">
+      </div>
+
+      <div class="form-field is-full">
+        <label class="field-label" for="sup-email">Email</label>
+        <input id="sup-email" name="email" type="email" class="input" value="{{ form_data.email }}" maxlength="150" placeholder="orders@supplier.example">
+      </div>
+
+      <div class="form-field is-full">
+        <label class="field-label" for="sup-address">Address</label>
+        <textarea id="sup-address" name="address" class="textarea" placeholder="Street, suite, city...">{{ form_data.address }}</textarea>
+      </div>
+
+      <div class="form-field is-full">
+        <label class="field-label" for="sup-notes">Notes</label>
+        <textarea id="sup-notes" name="notes" class="textarea" placeholder="Lead times, cold-chain terms...">{{ form_data.notes }}</textarea>
+      </div>
+
+      {% if mode == "edit" %}
+        <div class="form-field is-full">
+          <label class="checkbox-pill" for="sup-active" style="width:fit-content;">
+            <input id="sup-active" name="is_active" type="checkbox" value="true" {% if form_data.is_active %}checked{% endif %}>
+            <span>Active supplier</span>
+          </label>
+        </div>
+      {% endif %}
+    </div>
+  </div>
+
+  <div class="drawer-footer">
+    <button type="button" class="btn btn-secondary" data-drawer-close>Cancel</button>
+    <button type="submit" class="btn btn-primary">
+      {% if mode == "edit" %}Save Changes{% else %}Create Supplier{% endif %}
+    </button>
+  </div>
+</form>

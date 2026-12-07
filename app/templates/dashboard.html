@@ -1,0 +1,338 @@
+{% extends "base.html" %}
+{% block title %}Dashboard{% endblock %}
+
+{% block content %}
+<div class="page-header">
+  <div>
+    <h1 class="page-title">Pharmacy Dashboard</h1>
+    <p class="page-subtitle">
+      Live stock overview as of {{ stats.reference_date.isoformat() }} &middot; {{ stats.movements_today }} movements today
+    </p>
+  </div>
+  <div class="page-actions">
+    <a href="/api/data/export/csv?scope=inventory" class="btn btn-secondary">Export Inventory CSV</a>
+    <a href="/inventory" class="btn btn-primary">Manage Inventory</a>
+  </div>
+</div>
+
+<!-- KPI Stat Cards -->
+<section class="kpi-grid" aria-label="Key inventory metrics">
+  <article class="kpi-card">
+    <div class="kpi-top">
+      <span class="kpi-label">Active Medicines</span>
+      <span class="kpi-icon" aria-hidden="true">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <path d="m10.5 20.5 10-10a4.95 4.95 0 1 0-7-7l-10 10a4.95 4.95 0 1 0 7 7Z"/>
+          <path d="m8.5 8.5 7 7"/>
+        </svg>
+      </span>
+    </div>
+    <div class="kpi-value tabular-nums">{{ stats.total_medicines }}</div>
+    <div class="kpi-meta">
+      <span>{{ stats.total_inactive_medicines }} inactive</span>
+      <span>&middot;</span>
+      <span>{{ stats.total_suppliers }} suppliers</span>
+    </div>
+  </article>
+
+  <article class="kpi-card">
+    <div class="kpi-top">
+      <span class="kpi-label">Units in Stock</span>
+      <span class="kpi-icon" aria-hidden="true">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"/>
+          <path d="M12 22V12"/>
+        </svg>
+      </span>
+    </div>
+    <div class="kpi-value tabular-nums">{{ "{:,}".format(stats.total_units_in_stock) }}</div>
+    <div class="kpi-meta">
+      <span>Across {{ stats.total_batches }} active batches</span>
+    </div>
+  </article>
+
+  <article class="kpi-card">
+    <div class="kpi-top">
+      <span class="kpi-label">Inventory Value</span>
+      <span class="kpi-icon" aria-hidden="true">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <line x1="12" y1="1" x2="12" y2="23"/>
+          <path d="M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"/>
+        </svg>
+      </span>
+    </div>
+    <div class="kpi-value tabular-nums">${{ "{:,.2f}".format(stats.total_inventory_value) }}</div>
+    <div class="kpi-meta">
+      <span>Valued from batch unit prices</span>
+    </div>
+  </article>
+
+  {% set total_shortages = stats.out_of_stock_count + stats.low_stock_count %}
+  {% set total_expiring = stats.expired_batches_count + stats.expiring_30_count + stats.expiring_60_count + stats.expiring_90_count %}
+  <article class="kpi-card">
+    <div class="kpi-top">
+      <span class="kpi-label">Attention Needed</span>
+      <span class="kpi-icon {% if stats.expired_batches_count > 0 or stats.out_of_stock_count > 0 %}is-danger{% elif total_shortages + total_expiring > 0 %}is-warning{% endif %}" aria-hidden="true">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/>
+          <line x1="12" y1="9" x2="12" y2="13"/>
+          <line x1="12" y1="17" x2="12.01" y2="17"/>
+        </svg>
+      </span>
+    </div>
+    <div class="kpi-value tabular-nums">{{ total_shortages + total_expiring }}</div>
+    <div class="kpi-meta">
+      <a href="/inventory?low_stock_only=true">{{ total_shortages }} low/out</a>
+      <span>&middot;</span>
+      <span>{{ stats.expired_batches_count }} expired</span>
+      <span>&middot;</span>
+      <span>{{ stats.expiring_30_count }} &le;30d</span>
+    </div>
+  </article>
+</section>
+
+<!-- Charts Row 1: Movement Trend & Expiry Donut -->
+<section class="dashboard-grid" aria-label="Inventory charts">
+  {% include "partials/dashboard_trend.html" %}
+
+  <div class="card col-span-4">
+    <div class="card-header">
+      <div>
+        <h2 class="card-title">Batch Expiry Health</h2>
+        <p class="card-subtitle">In-stock batches by expiry horizon</p>
+      </div>
+    </div>
+    <div class="card-body">
+      <div class="donut-layout">
+        <svg width="170" height="170" viewBox="0 0 170 170" role="img" aria-label="Donut chart showing batch counts by expiry bucket">
+          <circle
+            cx="85"
+            cy="85"
+            r="{{ expiry_chart.radius }}"
+            fill="none"
+            stroke="var(--bg-subtle)"
+            stroke-width="20"
+          />
+          {% if expiry_chart.total_batches > 0 %}
+            <g transform="rotate(-90 85 85)">
+              {% for seg in expiry_chart.segments %}
+                {% if seg.batch_count > 0 %}
+                  <circle
+                    cx="85"
+                    cy="85"
+                    r="{{ expiry_chart.radius }}"
+                    fill="none"
+                    stroke="{{ seg.color }}"
+                    stroke-width="20"
+                    stroke-dasharray="{{ seg.arc_len }} {{ seg.circumference }}"
+                    stroke-dashoffset="{{ seg.dashoffset }}"
+                  >
+                    <title>{{ seg.label }}: {{ seg.batch_count }} batches ({{ seg.total_quantity }} units)</title>
+                  </circle>
+                {% endif %}
+              {% endfor %}
+            </g>
+          {% endif %}
+          <text x="85" y="81" text-anchor="middle" font-size="22" font-weight="700" fill="var(--text-primary)">
+            {{ expiry_chart.total_batches }}
+          </text>
+          <text x="85" y="100" text-anchor="middle" font-size="11" fill="var(--text-muted)">
+            batches
+          </text>
+        </svg>
+
+        <div class="donut-breakdown">
+          {% for seg in expiry_chart.segments %}
+            <div class="donut-row">
+              <span class="legend-item">
+                <span class="legend-swatch" style="background:{{ seg.color }};"></span>
+                <span>{{ seg.label }}</span>
+              </span>
+              <span class="tabular-nums" style="font-weight:600;">
+                {{ seg.batch_count }}
+                <span style="color:var(--text-muted);font-weight:400;">({{ seg.total_quantity }})</span>
+              </span>
+            </div>
+          {% endfor %}
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- Charts Row 2: Stock by Dosage Form & Priority Alerts -->
+<section class="dashboard-grid">
+  <div class="card col-span-6">
+    <div class="card-header">
+      <div>
+        <h2 class="card-title">Stock by Dosage Form</h2>
+        <p class="card-subtitle">Active medicine units grouped by form</p>
+      </div>
+      <a href="/inventory" class="btn btn-sm btn-ghost">View all</a>
+    </div>
+    <div class="card-body">
+      {% if form_chart.rows %}
+        <div class="chart-wrap">
+          <svg
+            class="chart-svg"
+            viewBox="0 0 {{ form_chart.width }} {{ form_chart.height }}"
+            role="img"
+            aria-label="Horizontal bar chart of stock units by dosage form"
+          >
+            {% for row in form_chart.rows %}
+              <text
+                x="0"
+                y="{{ row.y + 15 }}"
+                font-size="12"
+                font-weight="500"
+                fill="var(--text-secondary)"
+              >{{ row.form }}</text>
+
+              <rect
+                x="{{ form_chart.bar_x }}"
+                y="{{ row.y + 3 }}"
+                width="{{ form_chart.bar_max_w }}"
+                height="16"
+                rx="4"
+                fill="var(--bg-subtle)"
+              />
+              {% if row.bar_w > 0 %}
+                <rect
+                  x="{{ form_chart.bar_x }}"
+                  y="{{ row.y + 3 }}"
+                  width="{{ row.bar_w }}"
+                  height="16"
+                  rx="4"
+                  fill="var(--accent)"
+                >
+                  <title>{{ row.form }}: {{ row.total_quantity }} units across {{ row.medicine_count }} medicines (${{ "%.2f"|format(row.inventory_value) }})</title>
+                </rect>
+              {% endif %}
+
+              <text
+                x="{{ form_chart.bar_x + form_chart.bar_max_w + 12 }}"
+                y="{{ row.y + 15 }}"
+                font-size="12"
+                font-weight="600"
+                fill="var(--text-primary)"
+              >{{ row.total_quantity }} units</text>
+            {% endfor %}
+          </svg>
+        </div>
+      {% else %}
+        <div class="empty-state" style="padding:24px;">
+          <p class="empty-text">No active medicines in catalog yet.</p>
+        </div>
+      {% endif %}
+    </div>
+  </div>
+
+  <div class="card col-span-6">
+    <div class="card-header">
+      <div>
+        <h2 class="card-title">Priority Stock &amp; Expiry Watchlist</h2>
+        <p class="card-subtitle">Items below reorder level or expiring soon</p>
+      </div>
+      <a href="/inventory?low_stock_only=true" class="btn btn-sm btn-ghost">Filter low stock</a>
+    </div>
+    <div class="card-body">
+      {% if low_stock_preview or expiry_preview %}
+        <div class="alert-list">
+          {% for item in low_stock_preview[:4] %}
+            <div class="alert-list-item">
+              <div>
+                <div class="cell-primary">{{ item.name }} <span class="cell-secondary">({{ item.form }}{% if item.strength %} {{ item.strength }}{% endif %})</span></div>
+                <div class="cell-secondary">On hand: {{ item.total_quantity }} &middot; Reorder at {{ item.reorder_level }}</div>
+              </div>
+              {% if item.status == "out_of_stock" %}
+                <span class="badge badge-danger">Out of stock</span>
+              {% else %}
+                <span class="badge badge-warning">Low stock</span>
+              {% endif %}
+            </div>
+          {% endfor %}
+
+          {% for exp in expiry_preview[:4] %}
+            <div class="alert-list-item">
+              <div>
+                <div class="cell-primary">{{ exp.medicine_name }} <span class="cell-secondary">&middot; Batch {{ exp.batch_no }}</span></div>
+                <div class="cell-secondary">Expires {{ exp.expiry_date.isoformat() }} &middot; {{ exp.quantity }} units</div>
+              </div>
+              {% if exp.expiry_status == "expired" %}
+                <span class="badge badge-danger">Expired</span>
+              {% else %}
+                <span class="badge badge-warning">{{ exp.days_until_expiry }}d left</span>
+              {% endif %}
+            </div>
+          {% endfor %}
+        </div>
+      {% else %}
+        <div class="empty-state" style="padding:24px;">
+          <p class="empty-text">All active medicines are above reorder levels and no batches are expiring within 90 days.</p>
+        </div>
+      {% endif %}
+    </div>
+  </div>
+</section>
+
+<!-- Recent Movements Table -->
+<section class="table-card" aria-label="Recent stock movements">
+  <div class="card-header">
+    <div>
+      <h2 class="card-title">Recent Stock Movements</h2>
+      <p class="card-subtitle">Latest receipts, dispensing, and ledger adjustments</p>
+    </div>
+    <a href="/movements" class="btn btn-sm btn-secondary">All movements</a>
+  </div>
+
+  {% if stats.recent_movements %}
+    <div class="table-scroll">
+      <table class="data-table">
+        <thead>
+          <tr>
+            <th>Medicine</th>
+            <th>Batch</th>
+            <th>Type</th>
+            <th>Delta</th>
+            <th>After</th>
+            <th>Reason</th>
+            <th>Recorded By</th>
+            <th>Time (UTC)</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for mv in stats.recent_movements %}
+            <tr>
+              <td>
+                <div class="cell-primary">{{ mv.medicine_name }}</div>
+              </td>
+              <td><code>{{ mv.batch_no }}</code></td>
+              <td>
+                {% if mv.movement_type == "in" %}
+                  <span class="badge badge-success">Stock In</span>
+                {% elif mv.movement_type == "out" %}
+                  <span class="badge badge-warning">Dispense</span>
+                {% else %}
+                  <span class="badge badge-accent">Adjust</span>
+                {% endif %}
+              </td>
+              <td class="tabular-nums" style="font-weight:600;">
+                {% if mv.quantity_delta > 0 %}+{% endif %}{{ mv.quantity_delta }}
+              </td>
+              <td class="tabular-nums">{{ mv.quantity_after }}</td>
+              <td>{{ mv.reason }}</td>
+              <td>{{ mv.username or "System" }}</td>
+              <td class="cell-secondary tabular-nums">{{ mv.created_at.strftime("%Y-%m-%d %H:%M") }}</td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  {% else %}
+    <div class="empty-state">
+      <h3 class="empty-title">No stock movements yet</h3>
+      <p class="empty-text">Receive a batch or adjust inventory to begin recording stock history.</p>
+    </div>
+  {% endif %}
+</section>
+{% endblock %}

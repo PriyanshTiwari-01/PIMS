@@ -1,0 +1,78 @@
+<div class="drawer-header">
+  <h2 id="drawer-title" class="drawer-title">
+    {% if mode == "edit" %}Edit User @{{ form_data.username }}{% else %}Add User Account{% endif %}
+  </h2>
+  <button type="button" class="icon-btn" data-drawer-close aria-label="Close drawer">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+      <line x1="18" y1="6" x2="6" y2="18"/>
+      <line x1="6" y1="6" x2="18" y2="18"/>
+    </svg>
+  </button>
+</div>
+
+<form
+  hx-post="{% if mode == 'edit' %}/settings/users/{{ target_user_id }}/edit{% else %}/settings/users{% endif %}"
+  hx-target="#drawer-content"
+  hx-swap="innerHTML"
+  style="display:flex;flex-direction:column;flex:1;min-height:0;"
+>
+  <div class="drawer-body">
+    {% if error %}
+      <div class="banner banner-danger" role="alert">
+        <span>{{ error }}</span>
+      </div>
+    {% endif %}
+
+    <div class="form-grid">
+      {% if mode == "create" %}
+        <div class="form-field is-full">
+          <label class="field-label" for="usr-username">Username *</label>
+          <input id="usr-username" name="username" type="text" class="input" value="{{ form_data.username }}" minlength="3" maxlength="64" required>
+          <span class="form-help">Letters, numbers, dots, underscores, or hyphens.</span>
+        </div>
+      {% endif %}
+
+      <div class="form-field is-full">
+        <label class="field-label" for="usr-fullname">Full Name</label>
+        <input id="usr-fullname" name="full_name" type="text" class="input" value="{{ form_data.full_name }}" maxlength="120" placeholder="e.g. Dr. Priya Sharma">
+      </div>
+
+      <div class="form-field">
+        <label class="field-label" for="usr-role">Role *</label>
+        <select id="usr-role" name="role" class="select" required>
+          <option value="pharmacist" {% if form_data.role == 'pharmacist' %}selected{% endif %}>Pharmacist</option>
+          <option value="admin" {% if form_data.role == 'admin' %}selected{% endif %}>Admin</option>
+        </select>
+      </div>
+
+      {% if mode == "create" %}
+        <div class="form-field">
+          <label class="field-label" for="usr-password">Temporary Password *</label>
+          <input id="usr-password" name="password" type="password" class="input" minlength="8" maxlength="256" required>
+        </div>
+      {% else %}
+        <div class="form-field">
+          <span class="field-label" aria-hidden="true">&nbsp;</span>
+          <label class="checkbox-pill" for="usr-active">
+            <input id="usr-active" name="is_active" type="checkbox" value="true" {% if form_data.is_active %}checked{% endif %}>
+            <span>Account active</span>
+          </label>
+        </div>
+      {% endif %}
+
+      <div class="form-field is-full">
+        <label class="checkbox-pill" for="usr-reset" style="width:fit-content;">
+          <input id="usr-reset" name="must_reset_password" type="checkbox" value="true" {% if form_data.must_reset_password %}checked{% endif %}>
+          <span>Require password change at next sign-in</span>
+        </label>
+      </div>
+    </div>
+  </div>
+
+  <div class="drawer-footer">
+    <button type="button" class="btn btn-secondary" data-drawer-close>Cancel</button>
+    <button type="submit" class="btn btn-primary">
+      {% if mode == "edit" %}Save User{% else %}Create User{% endif %}
+    </button>
+  </div>
+</form>

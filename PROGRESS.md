@@ -1,0 +1,16 @@
+# PIMS Modernization Progress
+
+- [x] **Phase 1**: `chore: .gitignore, remove __pycache__ and committed .db files, move old app to /legacy, add PROGRESS.md`
+- [x] **Phase 2**: `chore: project scaffold (FastAPI app, config, SQLite engine with WAL, requirements.txt, pytest setup)`
+- [x] **Phase 3**: `feat(db): SQLAlchemy models + first Alembic migration + seed script`
+- [x] **Phase 4**: `feat(auth): hashed passwords, session login/logout, roles, login rate limit`
+- [x] **Phase 5**: `feat(medicines): service layer + CRUD, search, sort, pagination + tests`
+- [x] **Phase 6**: `feat(batches): batches and ISO expiry handling + tests`
+- [x] **Phase 7**: `feat(stock): stock movements ledger and adjust flow + tests`
+- [x] **Phase 8**: `feat(alerts): low-stock and expiry alerts + dashboard stats + tests`
+- [x] **Phase 9**: `feat(data): CSV import/export + legacy inventory.db migration + tests`
+- [x] **Phase 10**: `test: raise coverage, edge cases, fix bugs found`
+- [x] **Phase 11**: `feat(ui): base layout, CSS tokens, dark mode, login page`
+- [x] **Phase 12**: `feat(ui): dashboard (stat cards, SVG charts) and inventory page (table, filters, pagination, add/edit drawer)`
+- [x] **Phase 13**: `feat(ui): alerts, movements, suppliers, settings pages`
+- [x] **Phase 14**: `polish: accessibility, empty/error states, responsive pass, README rewrite (setup, run commands, structure), remove /legacy and docs/BRIEF.md, tag v2.0.0`
